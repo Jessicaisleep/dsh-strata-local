@@ -1,0 +1,6 @@
+# dsh-strata-local bundle patch: inserts the plugin into a profile's layer stack.
+#
+# 行 id 固定为 `strata-local`，安装/升级时通过 replace 覆盖同一行，不会重复挂载。
+- insert:
+    - id: strata-local
+      name: 'dsh-strata-local'

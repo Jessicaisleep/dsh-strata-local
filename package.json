@@ -1,0 +1,66 @@
+{
+  "name": "dsh-strata-local",
+  "version": "0.1.1",
+  "description": "在 DeepSeek Harness 里启动 / 停止本机 STRATA(Qwen4) 推理引擎，提供启动环境检查与官方引擎下载、标准 LLM provider 接入、参数调整面板与 Agent 工具。",
+  "type": "module",
+  "main": "./index.js",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "lib/*.js",
+    "locale/*.json",
+    "docs",
+    "test",
+    "README.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Jessicaisleep/dsh-strata-local.git"
+  },
+  "homepage": "https://github.com/Jessicaisleep/dsh-strata-local#readme",
+  "bugs": {
+    "url": "https://github.com/Jessicaisleep/dsh-strata-local/issues"
+  },
+  "author": "Jessicaisleep",
+  "keywords": [
+    "deepseek",
+    "harness",
+    "dsh",
+    "dsh-plugin",
+    "strata",
+    "strata-engine",
+    "local-model",
+    "llm-provider",
+    "qwen"
+  ],
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/strataEnv.test.mjs",
+    "check": "node --check index.js && node --check client.js && node --check lib/strataEnv.js && node --check lib/routes.js"
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.1-rc.1 <0.4.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  }
+}

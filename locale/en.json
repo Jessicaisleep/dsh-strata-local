@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Local STRATA engine",
+    "description": "Start and stop the local STRATA (Qwen4) inference engine from inside DSH, expose it as a normal LLM provider (the model shows up in the model picker and streams through DSH's own protocol, tool calls included), and tune its parameters from a settings page.",
+    "detail": "docs/DETAIL.md"
+  }
+}
