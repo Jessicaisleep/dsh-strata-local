@@ -110,10 +110,14 @@ test('mountRoutes exposes env routes with method and same-origin guards', async 
         '/strata-local/env/options',
         '/strata-local/env/download',
         '/strata-local/env/download/status',
+        '/strata-local/models',
+        '/strata-local/models/scan',
+        '/strata-local/models/active',
+        '/strata-local/models/params',
       ]) {
         assert.equal(typeof routes.get(path), 'function', `missing route ${path}`)
       }
-      assert.equal(routes.size, 8)
+      assert.equal(routes.size, 12)
 
       const call = async (path, method, body, headers = {}) => {
         const request = {

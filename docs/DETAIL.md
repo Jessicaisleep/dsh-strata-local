@@ -262,3 +262,30 @@ Error: tool "strata_status" returned invalid output: value is not lossless JSON
 空目录实跑 `startInstall` 下载官方 0.1.85 控制端（63.9MB）与 q4_lite 0.1.84
 cuda13（539.1MB），校验解压/逐文件哈希完成（32s，临时目录已清理），期间
 未启动任何引擎进程；`D:\AI\strata` 本机扫描 8/8 通过、无缺失项。
+
+## 十四、多模型档案与模型文件夹扫描
+
+宿主的扁平 `Config` 只能放标量字段，放不下「每个模型各一套 11 项请求参数 + 25 项
+引擎参数」。因此插件把多模型表放在数据目录的 `model-profiles.json`
+（`lib/modelProfiles.js`），每个 profile 记录 id、label、modelName、configFile、
+modelDir、family、available 和 params；`configForProfile` 把 base config 与该
+profile 的 params 合并，并把 `profileId` 注入。`buildEngineConfig` 生成的派生配置
+文件名带 `profileId`，避免两个模型共用同一基准 config 时互相覆盖。
+
+模型文件夹扫描比较的是 `configs/*.json` 里的路径：收集 `own_gguf_dir`、
+`custom_source` 与 `--native-dense-gguf`/`--mmproj`/`--draft-model` 等参数路径，
+凡是落在所选 `modelDir` 下且 `exe` 为 `component:strata-q4-lite`（或存在）的配置
+都会列出。没有配置的裸 GGUF 不会被自动生成 run config —— 生成 config 属于 STRATA
+CLI 的职责。缺少文件的配置会显示 `available=false` 与 `missing[]`；已有档案的参数
+在重扫时保持不变。
+
+`GET /models` 返回当前 registry；`POST /models/scan` 扫描并合并候选；
+`POST /models/active` 切换当前档案；`POST /models/params` 按字段合并参数。
+这些路由只读写 JSON / 检查存在性，不启动引擎、不加载模型、不占显存。请求到达时
+`index.js` 的 `prepareRequest` 按请求的 model 找 profile，必要时切换 active 并在
+托管模式下重启引擎；切换引擎会停止上一个 profile 的进程。
+
+验证：`node --test` 7/7（`strataEnv.test.mjs` 4 项 + `modelProfiles.test.mjs`
+3 项：扫描/注册/参数隔离/切换 active）；实扫 `D:\AI\strata` 的 3 个 config，
+匹配到 qwen4 q4_k_m（available）与 q6_k_xl（missing，4 个路径）；jsdom 渲染校验
+标题含当前模型名、切换后参数栏标题跟着变、POST active/params 正确，未启动引擎。

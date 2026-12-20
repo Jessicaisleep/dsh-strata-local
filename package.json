@@ -1,7 +1,7 @@
 {
   "name": "dsh-strata-local",
-  "version": "0.1.1",
-  "description": "在 DeepSeek Harness 里启动 / 停止本机 STRATA(Qwen4) 推理引擎，提供启动环境检查与官方引擎下载、标准 LLM provider 接入、参数调整面板与 Agent 工具。",
+  "version": "0.1.2",
+  "description": "在 DeepSeek Harness 里启动 / 停止本机 STRATA(Qwen4) 推理引擎，提供启动环境检查与官方引擎下载、模型文件夹扫描与多模型档案、每模型独立参数、标准 LLM provider 接入与 Agent 工具。",
   "type": "module",
   "main": "./index.js",
   "icon": "./icon.svg",
@@ -46,8 +46,8 @@
   ],
   "license": "MIT",
   "scripts": {
-    "test": "node --test test/strataEnv.test.mjs",
-    "check": "node --check index.js && node --check client.js && node --check lib/strataEnv.js && node --check lib/routes.js"
+    "test": "node --test test/strataEnv.test.mjs test/modelProfiles.test.mjs",
+    "check": "node --check index.js && node --check client.js && node --check lib/strataEnv.js && node --check lib/routes.js && node --check lib/modelProfiles.js && node --check lib/engineConfig.js && node --check lib/config.js && node --check lib/engine.js && node --check lib/adapter.js && node --check lib/tools.js"
   },
   "engines": {
     "node": ">=22",

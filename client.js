@@ -458,6 +458,8 @@ window.__ModuleLoader__.load({
     function SettingsPage({ form }) {
       const snapshot = useFormSnapshot(form)
       const value = snapshot.value ?? {}
+      const [modelsVersion, setModelsVersion] = React.useState(0)
+      const onModelsChanged = React.useCallback(() => setModelsVersion((version) => version + 1), [])
       // status 不是 ready（还在加载 / 宿主没给这个 ns）或不可写时，整页置灰。
       const locked = snapshot.status !== 'ready' || snapshot.writable === false
 
@@ -537,7 +539,7 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'sl-page' },
         statusBanner,
-        h(EnvCheckPanel, { form }),
+        h(EnvCheckPanel, { form, onModelsChanged }),
         h(StatusCard),
 
         h(
@@ -555,27 +557,6 @@ window.__ModuleLoader__.load({
           numberRow('contextWindow', '上下文窗口', '声明给宿主的 token 预算，宿主用它判断压缩时机。', 1024, 1048576, 1024),
           numberRow('maxOutput', '最大输出', '单次回复的输出 token 上限；请求里没给 max_tokens 时用它兜底。', 256, 262144, 256),
           numberRow('streamIdleTimeoutMs', '流空闲超时(ms)', '这么久没有新数据就中断本轮，防止本地引擎卡死。', 10000, 3600000, 1000),
-        ),
-
-        h(
-          Section,
-          {
-            title: '推理参数',
-            desc:
-              '随每次请求带给引擎。标了「不发」的默认值表示该字段根本不会出现在请求里，由引擎用它自己的内置默认值 —— 想恢复默认就把值调回哨兵。',
-            count: 11,
-          },
-          numberRow('temperature', 'temperature', '0–2，越低越稳定。', 0, 2, 0.05),
-          numberRow('topP', 'top_p', '0–1， nucleus 采样。', 0, 1, 0.05),
-          numberRow('topK', 'top_k', '0 表示不发（用引擎默认）。常见 20–100。', 0, 200, 1),
-          numberRow('minP', 'min_p', '0 表示不发。相对最高概率的最低阈值，比 top_p 更保守。', 0, 1, 0.01),
-          numberRow('presencePenalty', 'presence_penalty', '0 表示不发。-2–2，正值抑制重复话题。', -2, 2, 0.1),
-          numberRow('frequencyPenalty', 'frequency_penalty', '0 表示不发。-2–2，正值抑制重复用词。', -2, 2, 0.1),
-          numberRow('repeatPenalty', 'repeat_penalty', '1 表示不发（等价关闭）。llama.cpp 口径，>1 抑制重复。', 0.5, 2, 0.05),
-          numberRow('seed', 'seed', '-1 表示每次随机（不发该字段）；≥0 固定种子，可复现同一回答。', -1, undefined, 1),
-          textRow('stopSequences', '停止串', '逗号分隔，例如 <|im_end|>,</s>。命中即停止生成。', 'wide'),
-          switchRow('exposeReasoning', '显示思考过程', '把引擎的 reasoning_content 作为推理块喂给宿主。'),
-          switchRow('disableThinking', '关闭引擎思考', '发送 chat_template_kwargs.enable_thinking=false，速度更快但不思考。'),
         ),
 
         h(
@@ -618,84 +599,250 @@ window.__ModuleLoader__.load({
           switchRow('loopDirectT1', '直连单遍 --loop-direct-t1', '非思考请求按 loop_passes=1 跑，少一层循环。'),
         ),
 
+        h(ModelParamSections, { modelsVersion }),
+      )
+    }
+
+    const MODEL_REQUEST_FIELDS = [
+      { key: 'temperature', type: 'number', label: 'temperature', hint: '0–2，越低越稳定。', min: 0, max: 2, step: 0.05 },
+      { key: 'topP', type: 'number', label: 'top_p', hint: '0–1， nucleus 采样。', min: 0, max: 1, step: 0.05 },
+      { key: 'topK', type: 'number', label: 'top_k', hint: '0 表示不发（用引擎默认）。常见 20–100。', min: 0, max: 200, step: 1 },
+      { key: 'minP', type: 'number', label: 'min_p', hint: '0 表示不发。相对最高概率的最低阈值，比 top_p 更保守。', min: 0, max: 1, step: 0.01 },
+      { key: 'presencePenalty', type: 'number', label: 'presence_penalty', hint: '0 表示不发。-2–2，正值抑制重复话题。', min: -2, max: 2, step: 0.1 },
+      { key: 'frequencyPenalty', type: 'number', label: 'frequency_penalty', hint: '0 表示不发。-2–2，正值抑制重复用词。', min: -2, max: 2, step: 0.1 },
+      { key: 'repeatPenalty', type: 'number', label: 'repeat_penalty', hint: '1 表示不发（等价关闭）。llama.cpp 口径，>1 抑制重复。', min: 0.5, max: 2, step: 0.05 },
+      { key: 'seed', type: 'number', label: 'seed', hint: '-1 表示每次随机（不发该字段）；≥0 固定种子，可复现同一回答。', min: -1, step: 1 },
+      { key: 'stopSequences', type: 'text', label: '停止串', hint: '逗号分隔，例如 <|im_end|>,</s>。命中即停止生成。', width: 'wide' },
+      { key: 'exposeReasoning', type: 'switch', label: '显示思考过程', hint: '把引擎的 reasoning_content 作为推理块喂给宿主。' },
+      { key: 'disableThinking', type: 'switch', label: '关闭引擎思考', hint: '发送 chat_template_kwargs.enable_thinking=false，速度更快但不思考。' },
+    ]
+
+    const MODEL_ENGINE_FIELDS = [
+      { key: 'engineKv', type: 'select', label: 'KV cache 精度 --kv', hint: '不动＝沿用配置里的值。int8/q4_0 更省显存，fp16 精度最高。', options: [
+        { value: '', label: '不动（沿用配置）' }, { value: 'fp16', label: 'fp16' }, { value: 'int8', label: 'int8' },
+        { value: 'q4_0', label: 'q4_0' }, { value: 'fp8', label: 'fp8' }, { value: 'k8v4', label: 'k8v4' },
+      ] },
+      { key: 'engineMaxContext', type: 'number', label: '上下文长度 --max-context', hint: '0 表示不动。加长会显著多吃显存与内存。', min: 0, max: 1048576, step: 1024 },
+      { key: 'engineKvResident', type: 'number', label: 'KV 驻留 --kv-resident', hint: '0 表示不动。常驻显存的 KV token 数。', min: 0, max: 262144, step: 1024 },
+      { key: 'enginePrefill', type: 'select', label: 'prefill 分块 --prefill', hint: '不动＝沿用配置。auto 让引擎按空闲显存挑块大小。', options: [
+        { value: '', label: '不动（沿用配置）' }, { value: 'auto', label: 'auto' }, { value: '2048', label: '2048' },
+        { value: '4096', label: '4096' }, { value: '8192', label: '8192' }, { value: 'auto:16384', label: 'auto:16384' }, { value: 'auto:32768', label: 'auto:32768' },
+      ] },
+      { key: 'enginePromptCache', type: 'number', label: 'prompt cache 槽 --prompt-cache', hint: '-1 表示不动。每个槽约 118MB，多留几个能省重复 prefill。', min: -1, max: 64, step: 1 },
+      { key: 'engineExpertCache', type: 'select', label: '专家缓存 --expert-cache', hint: '不动＝沿用配置。auto 让引擎按显存剩余决定驻留多少专家。', options: [
+        { value: '', label: '不动（沿用配置）' }, { value: 'auto', label: 'auto' }, { value: '0', label: '0（全部走内存）' },
+        { value: '32', label: '32' }, { value: '64', label: '64' }, { value: '96', label: '96' }, { value: '128', label: '128' },
+        { value: '192', label: '192' }, { value: '256', label: '256' },
+      ] },
+      { key: 'engineSpec', type: 'number', label: '投机解码窗口 --spec', hint: '-1 不动。每步猜几个 token，越大越快也越容易猜错。', min: -1, max: 16, step: 1 },
+      { key: 'engineDraftConf', type: 'number', label: 'draft 置信阈值 --draft-conf', hint: '0 不动。低于该置信度就不采纳草稿。', min: 0, max: 1, step: 0.05 },
+      { key: 'engineDraftCap', type: 'number', label: 'draft 上限 --draft-cap', hint: '0 不动。单步最多草稿几个 token。', min: 0, max: 16, step: 1 },
+      { key: 'engineVramReserveMib', type: 'number', label: '显存保留 --vram-reserve-mib', hint: '-1 不动。给系统/别的程序留出的显存。', min: -1, max: 8192, step: 64 },
+      { key: 'engineExpertPlacement', type: 'select', label: '专家存放位置', hint: '一台机器只能选一种。resident＝RAM 里留常驻副本；mmap＝交给系统页缓存按需读盘。', options: [
+        { value: '', label: '不动（沿用配置）' }, { value: 'resident', label: 'RAM 常驻副本（--resident-experts）' }, { value: 'mmap', label: '系统页缓存（--mmap-experts）' },
+      ] },
+      { key: 'engineDraft', type: 'select', label: '投机解码方式 --draft', hint: '不动＝沿用配置的 drafting。改这里会同步改写 config 的 drafting 键。', options: [
+        { value: '', label: '不动（沿用配置）' }, { value: 'mtp', label: 'mtp' }, { value: 'dflash2', label: 'dflash2' },
+        { value: 'auto', label: 'auto（两者都加载）' }, { value: 'none', label: 'none（关掉）' },
+      ] },
+      { key: 'engineVision', type: 'select', label: '视觉通道 --vision', hint: '不动＝沿用配置。', options: [
+        { value: '', label: '不动（沿用配置）' }, { value: 'on', label: '开启' }, { value: 'off', label: '关闭' },
+      ] },
+      { key: 'engineRopeScaling', type: 'select', label: 'RoPE 缩放 --rope-scaling', hint: '不动＝沿用配置。超出原生上下文时才需要。', options: [
+        { value: '', label: '不动（沿用配置）' }, { value: 'none', label: 'none' }, { value: 'linear', label: 'linear' }, { value: 'yarn', label: 'yarn' },
+      ] },
+      { key: 'engineRopeScale', type: 'number', label: 'RoPE 倍率 --rope-scale', hint: '0 不动。linear/yarn 下的上下文外推倍数。', min: 0, max: 16, step: 0.5 },
+      { key: 'engineLoopPasses', type: 'number', label: 'loop 遍数 --loop-passes', hint: '0 不动。loop 模型的内部循环次数（2–8）。', min: 0, max: 8, step: 1 },
+      { key: 'engineBatch', type: 'number', label: '批大小 --batch', hint: '0 不动。', min: 0, max: 64, step: 1 },
+      { key: 'engineSlots', type: 'number', label: '并行槽 --slots', hint: '1 表示不动（单槽）。>1 让引擎同时处理多个请求。', min: 1, max: 8, step: 1 },
+      { key: 'engineTemperature', type: 'number', label: '引擎温度 --temperature', hint: '-1 不动。引擎侧采样温度，与「推理参数」里的请求级 temperature 不同。', min: -1, max: 2, step: 0.05 },
+      { key: 'engineTopP', type: 'number', label: '引擎 top_p --top-p', hint: '0 不动。', min: 0, max: 1, step: 0.05 },
+      { key: 'engineTopK', type: 'number', label: '引擎 top_k --top-k', hint: '0 不动。', min: 0, max: 200, step: 1 },
+      { key: 'engineMinP', type: 'number', label: '引擎 min_p --min-p', hint: '0 不动。', min: 0, max: 1, step: 0.01 },
+      { key: 'engineRepeatPenalty', type: 'number', label: '引擎 repeat_penalty --repeat-penalty', hint: '0 不动。', min: 0, max: 2, step: 0.05 },
+      { key: 'engineSeed', type: 'number', label: '引擎种子 --seed', hint: '-2 不动；-1 表示每次随机；≥0 固定种子。', min: -2, max: 2147483647, step: 1 },
+      { key: 'engineExtraArgs', type: 'text', label: '追加引擎参数', hint: '写进 config json 的 args 末尾，空格分隔。上面没覆盖到的 --xxx 都可以塞这里。', width: 'full' },
+    ]
+
+    /**
+     * 模型档案区：模型选择器 + 当前模型专属的「推理参数」「引擎参数」两栏。
+     * 标题里写明当前模型名；每个模型保存自己的 params，切换模型互不覆盖。
+     */
+    function ModelParamSections({ modelsVersion }) {
+      const [registry, setRegistry] = React.useState(null)
+      const [loading, setLoading] = React.useState(true)
+      const [error, setError] = React.useState('')
+
+      const refresh = React.useCallback(async () => {
+        setLoading(true)
+        const result = await api('/models', { method: 'GET' }, 15000)
+        setLoading(false)
+        if (!result.ok) {
+          setError(result.body?.error ?? `读取模型档案失败：HTTP ${result.status}`)
+          return
+        }
+        setError('')
+        setRegistry(result.body)
+      }, [])
+
+      React.useEffect(() => {
+        void refresh()
+      }, [refresh, modelsVersion])
+
+      const profiles = Array.isArray(registry?.profiles) ? registry.profiles : []
+      const active = profiles.find((profile) => profile.id === registry?.activeId)
+        ?? profiles.find((profile) => profile.available !== false)
+        ?? profiles[0]
+
+      const applyResponse = (body) => {
+        if (body && Array.isArray(body.profiles)) {
+          setRegistry({ modelDir: body.modelDir, activeId: body.activeId, profiles: body.profiles })
+        }
+      }
+
+      const changeActive = async (id) => {
+        if (id === '' || id === active?.id) return
+        setError('')
+        const result = await api('/models/active', { method: 'POST', body: JSON.stringify({ id }) }, 15000)
+        if (!result.ok) {
+          setError(result.body?.error ?? `切换模型失败：HTTP ${result.status}`)
+          void refresh()
+          return
+        }
+        applyResponse(result.body)
+      }
+
+      const commit = async (field, value) => {
+        if (!active) return
+        setError('')
+        // 先本地更新，再落盘；失败时重读 registry 恢复真实状态。
+        setRegistry((previous) => (previous === null ? previous : {
+          ...previous,
+          profiles: previous.profiles.map((profile) => (
+            profile.id === active.id
+              ? { ...profile, params: { ...profile.params, [field]: value } }
+              : profile
+          )),
+        }))
+        const result = await api(
+          '/models/params',
+          { method: 'POST', body: JSON.stringify({ id: active.id, params: { [field]: value } }) },
+          15000,
+        )
+        if (!result.ok) {
+          setError(result.body?.error ?? `保存模型参数失败：HTTP ${result.status}`)
+          void refresh()
+          return
+        }
+        applyResponse(result.body)
+      }
+
+      const buildRow = (meta) => {
+        if (!active) return null
+        const current = active.params?.[meta.key]
+        let control
+        if (meta.type === 'number') {
+          control = h(NumberField, {
+            value: typeof current === 'number' ? current : 0,
+            min: meta.min,
+            max: meta.max,
+            step: meta.step,
+            disabled: loading,
+            onCommit: (next) => void commit(meta.key, next),
+          })
+        } else if (meta.type === 'text') {
+          control = h(TextField, {
+            value: typeof current === 'string' ? current : '',
+            disabled: loading,
+            width: meta.width,
+            onCommit: (next) => void commit(meta.key, next),
+          })
+        } else if (meta.type === 'switch') {
+          control = h(Checkbox, {
+            checked: current === true,
+            disabled: loading,
+            label: meta.label,
+            onToggle: (next) => void commit(meta.key, next),
+          })
+        } else {
+          control = h(Select, {
+            value: typeof current === 'string' ? current : '',
+            options: meta.options,
+            disabled: loading,
+            label: meta.label,
+            onChange: (next) => void commit(meta.key, next),
+          })
+        }
+        return h(Row, { key: meta.key, label: meta.label, hint: meta.hint, control })
+      }
+
+      if (registry === null) {
+        return h('div', { className: 'sl-banner' }, error !== '' ? error : '正在读取模型档案…')
+      }
+      if (profiles.length === 0) {
+        return h(
+          'div',
+          { className: 'sl-banner sl-banner-error' },
+          error !== '' ? error : '还没有注册任何引擎支持的模型。请在上方「启动环境检查」里填写模型文件夹并扫描；或确认 STRATA configs 里已有可用配置。',
+        )
+      }
+
+      const activeLabel = active?.label ?? active?.id ?? '未选择'
+      const modelSelect = h(
+        'select',
+        {
+          className: 'sl-select',
+          value: active?.id ?? '',
+          disabled: loading,
+          'aria-label': '选择当前模型',
+          onChange: (event) => void changeActive(event.target.value),
+        },
+        profiles.map((profile) => h(
+          'option',
+          { key: profile.id, value: profile.id },
+          `${profile.label ?? profile.id}${profile.available === false ? '（文件不全）' : ''}`,
+        )),
+      )
+
+      return h(
+        'div',
+        null,
+        error !== '' ? h('div', { className: 'sl-banner sl-banner-error' }, error) : null,
+        h(
+          'div',
+          { className: 'sl-card' },
+          h('div', { className: 'sl-title' }, '当前模型'),
+          h('div', { className: 'sl-desc' }, '选择要配置和运行的模型。下面标着「当前模型」的两栏只编辑这一个模型的参数，与其它模型互不影响。'),
+          h(
+            Row,
+            {
+              label: '模型',
+              hint: '扫描到的受支持模型都会注册到这里；选一个作为当前模型。',
+              control: modelSelect,
+            },
+          ),
+          active?.configFile
+            ? h('div', { className: 'sl-hint sl-mono' }, `config: ${active.configFile}`)
+            : null,
+        ),
         h(
           Section,
           {
-            title: '引擎参数（strata-q4-lite.exe）',
-            desc:
-              '这些是引擎本身的开关，server.py 只是把 config json 的 args 原样转发，所以插件会生成一份派生副本（原名 + .dsh.json）来承载它们 —— 你的原始配置不会被改。全部留默认（不动）时完全沿用你手写的配置。改完必须重启引擎生效。',
-            count: 25,
+            title: `当前模型的推理参数 — ${activeLabel}`,
+            desc: '只对当前模型生效；随每次请求带给引擎。其它模型的推理参数在切换模型后单独设置。',
+            count: MODEL_REQUEST_FIELDS.length,
+          },
+          MODEL_REQUEST_FIELDS.map((meta) => buildRow(meta)),
+        ),
+        h(
+          Section,
+          {
+            title: `当前模型的引擎参数（strata-q4-lite.exe） — ${activeLabel}`,
+            desc: '只对当前模型生效，写入该模型专属的派生配置（原名 + .dsh.json），原始配置不会被改；全部默认（不动）时沿用原配置。改完必须重启引擎生效。',
+            count: MODEL_ENGINE_FIELDS.length,
             defaultOpen: false,
           },
-          selectRow('engineKv', 'KV cache 精度 --kv', '不动＝沿用配置里的值。int8/q4_0 更省显存，fp16 精度最高。', [
-            { value: '', label: '不动（沿用配置）' },
-            { value: 'fp16', label: 'fp16' },
-            { value: 'int8', label: 'int8' },
-            { value: 'q4_0', label: 'q4_0' },
-            { value: 'fp8', label: 'fp8' },
-            { value: 'k8v4', label: 'k8v4' },
-          ]),
-          numberRow('engineMaxContext', '上下文长度 --max-context', '0 表示不动。加长会显著多吃显存与内存。', 0, 1048576, 1024),
-          numberRow('engineKvResident', 'KV 驻留 --kv-resident', '0 表示不动。常驻显存的 KV token 数。', 0, 262144, 1024),
-          selectRow('enginePrefill', 'prefill 分块 --prefill', '不动＝沿用配置。auto 让引擎按空闲显存挑块大小。', [
-            { value: '', label: '不动（沿用配置）' },
-            { value: 'auto', label: 'auto' },
-            { value: '2048', label: '2048' },
-            { value: '4096', label: '4096' },
-            { value: '8192', label: '8192' },
-            { value: 'auto:16384', label: 'auto:16384' },
-            { value: 'auto:32768', label: 'auto:32768' },
-          ]),
-          numberRow('enginePromptCache', 'prompt cache 槽 --prompt-cache', '-1 表示不动。每个槽约 118MB，多留几个能省重复 prefill。', -1, 64, 1),
-          selectRow('engineExpertCache', '专家缓存 --expert-cache', '不动＝沿用配置。auto 让引擎按显存剩余决定驻留多少专家。', [
-            { value: '', label: '不动（沿用配置）' },
-            { value: 'auto', label: 'auto' },
-            { value: '0', label: '0（全部走内存）' },
-            { value: '32', label: '32' },
-            { value: '64', label: '64' },
-            { value: '96', label: '96' },
-            { value: '128', label: '128' },
-            { value: '192', label: '192' },
-            { value: '256', label: '256' },
-          ]),
-          numberRow('engineSpec', '投机解码窗口 --spec', '-1 不动。每步猜几个 token，越大越快也越容易猜错。', -1, 16, 1),
-          numberRow('engineDraftConf', 'draft 置信阈值 --draft-conf', '0 不动。低于该置信度就不采纳草稿。', 0, 1, 0.05),
-          numberRow('engineDraftCap', 'draft 上限 --draft-cap', '0 不动。单步最多草稿几个 token。', 0, 16, 1),
-          numberRow('engineVramReserveMib', '显存保留 --vram-reserve-mib', '-1 不动。给系统/别的程序留出的显存。', -1, 8192, 64),
-          selectRow('engineExpertPlacement', '专家存放位置', '一台机器只能选一种。resident＝RAM 里留常驻副本；mmap＝交给系统页缓存按需读盘。', [
-            { value: '', label: '不动（沿用配置）' },
-            { value: 'resident', label: 'RAM 常驻副本（--resident-experts）' },
-            { value: 'mmap', label: '系统页缓存（--mmap-experts）' },
-          ]),
-          selectRow('engineDraft', '投机解码方式 --draft', '不动＝沿用配置的 drafting。改这里会同步改写 config 的 drafting 键。', [
-            { value: '', label: '不动（沿用配置）' },
-            { value: 'mtp', label: 'mtp' },
-            { value: 'dflash2', label: 'dflash2' },
-            { value: 'auto', label: 'auto（两者都加载）' },
-            { value: 'none', label: 'none（关掉）' },
-          ]),
-          selectRow('engineVision', '视觉通道 --vision', '不动＝沿用配置。', [
-            { value: '', label: '不动（沿用配置）' },
-            { value: 'on', label: '开启' },
-            { value: 'off', label: '关闭' },
-          ]),
-          selectRow('engineRopeScaling', 'RoPE 缩放 --rope-scaling', '不动＝沿用配置。超出原生上下文时才需要。', [
-            { value: '', label: '不动（沿用配置）' },
-            { value: 'none', label: 'none' },
-            { value: 'linear', label: 'linear' },
-            { value: 'yarn', label: 'yarn' },
-          ]),
-          numberRow('engineRopeScale', 'RoPE 倍率 --rope-scale', '0 不动。linear/yarn 下的上下文外推倍数。', 0, 16, 0.5),
-          numberRow('engineLoopPasses', 'loop 遍数 --loop-passes', '0 不动。loop 模型的内部循环次数（2–8）。', 0, 8, 1),
-          numberRow('engineBatch', '批大小 --batch', '0 不动。', 0, 64, 1),
-          numberRow('engineSlots', '并行槽 --slots', '1 表示不动（单槽）。>1 让引擎同时处理多个请求。', 1, 8, 1),
-          numberRow('engineTemperature', '引擎温度 --temperature', '-1 不动。引擎侧采样温度，与「推理参数」里的请求级 temperature 不同。', -1, 2, 0.05),
-          numberRow('engineTopP', '引擎 top_p --top-p', '0 不动。', 0, 1, 0.05),
-          numberRow('engineTopK', '引擎 top_k --top-k', '0 不动。', 0, 200, 1),
-          numberRow('engineMinP', '引擎 min_p --min-p', '0 不动。', 0, 1, 0.01),
-          numberRow('engineRepeatPenalty', '引擎 repeat_penalty --repeat-penalty', '0 不动。', 0, 2, 0.05),
-          numberRow('engineSeed', '引擎种子 --seed', '-2 不动；-1 表示每次随机；≥0 固定种子。', -2, 2147483647, 1),
-          textRow('engineExtraArgs', '追加引擎参数', '写进 config json 的 args 末尾，空格分隔。上面没覆盖到的 --xxx 都可以塞这里。', 'full'),
+          MODEL_ENGINE_FIELDS.map((meta) => buildRow(meta)),
         ),
       )
     }
@@ -717,8 +864,9 @@ window.__ModuleLoader__.load({
      * 指定安装根 → 自动扫描必需文件 → 缺项时给出官方引擎包供选择并下载。
      * 只做本地扫描与官方下载，不启动引擎、不加载模型。
      */
-    function EnvCheckPanel({ form }) {
+    function EnvCheckPanel({ form, onModelsChanged }) {
       const [root, setRoot] = React.useState('')
+      const [modelDir, setModelDir] = React.useState('')
       const [infoLoaded, setInfoLoaded] = React.useState(false)
       const [scanning, setScanning] = React.useState(false)
       const [scan, setScan] = React.useState(null)
@@ -729,9 +877,14 @@ window.__ModuleLoader__.load({
       const [selections, setSelections] = React.useState({})
       const [job, setJob] = React.useState(null)
       const [downloadError, setDownloadError] = React.useState('')
+      const [modelScanning, setModelScanning] = React.useState(false)
+      const [modelScan, setModelScan] = React.useState(null)
+      const [modelError, setModelError] = React.useState('')
       const requestIdRef = React.useRef(0)
       const optionsRequestRef = React.useRef(0)
+      const modelRequestRef = React.useRef(0)
       const lastScannedRef = React.useRef('')
+      const lastModelScanRef = React.useRef('')
       const running = job?.state === 'running'
 
       const loadOptions = React.useCallback(async (target) => {
@@ -801,6 +954,49 @@ window.__ModuleLoader__.load({
         [form, loadOptions, root, running],
       )
 
+      const scanModelsNow = React.useCallback(
+        async (targetInput) => {
+          const target = (typeof targetInput === 'string' ? targetInput : modelDir).trim()
+          const rootTarget = root.trim()
+          if (target === '') {
+            setModelScan(null)
+            setModelError('请先填写模型文件夹位置')
+            return
+          }
+          if (rootTarget === '') {
+            setModelScan(null)
+            setModelError('请先填写 STRATA 引擎文件夹位置')
+            return
+          }
+          const key = `${rootTarget}\u0000${target}`
+          lastModelScanRef.current = key
+          const requestId = ++modelRequestRef.current
+          setModelScanning(true)
+          setModelError('')
+          const result = await api(
+            '/models/scan',
+            { method: 'POST', body: JSON.stringify({ root: rootTarget, modelDir: target }) },
+            30000,
+          )
+          if (requestId !== modelRequestRef.current) return
+          setModelScanning(false)
+          if (!result.ok) {
+            setModelScan(null)
+            setModelError(result.body?.error ?? `HTTP ${result.status}`)
+            return
+          }
+          setModelScan(result.body)
+          if (form && typeof form.set === 'function') {
+            const snapshot = form.getSnapshot?.()
+            if (snapshot?.writable !== false && snapshot?.value?.modelDir !== target) {
+              void form.set('modelDir', target)
+            }
+          }
+          if (typeof onModelsChanged === 'function') onModelsChanged()
+        },
+        [form, modelDir, onModelsChanged, root],
+      )
+
       React.useEffect(() => {
         let cancelled = false
         void (async () => {
@@ -808,6 +1004,9 @@ window.__ModuleLoader__.load({
           if (cancelled) return
           if (result.ok && typeof result.body?.defaultRoot === 'string') {
             setRoot((previous) => (previous === '' ? result.body.defaultRoot : previous))
+          }
+          if (result.ok && typeof result.body?.modelDir === 'string') {
+            setModelDir((previous) => (previous === '' ? result.body.modelDir : previous))
           } else if (!result.ok) {
             setScanError(result.body?.error ?? `读取默认目录失败：HTTP ${result.status}`)
           }
@@ -832,6 +1031,24 @@ window.__ModuleLoader__.load({
         }, 650)
         return () => clearTimeout(timer)
       }, [root, infoLoaded, scanNow])
+
+      // 模型文件夹变化后稍等再自动扫描；依赖 root 是因为 configs 里的模型路径可能随引擎目录变化。
+      React.useEffect(() => {
+        if (!infoLoaded) return undefined
+        const target = modelDir.trim()
+        if (target === '') {
+          setModelScan(null)
+          return undefined
+        }
+        const rootTarget = root.trim()
+        if (rootTarget === '') return undefined
+        const key = `${rootTarget}\u0000${target}`
+        if (key === lastModelScanRef.current) return undefined
+        const timer = setTimeout(() => {
+          void scanModelsNow(target)
+        }, 650)
+        return () => clearTimeout(timer)
+      }, [modelDir, root, infoLoaded, scanModelsNow])
 
       React.useEffect(() => {
         if (job?.state !== 'running') return undefined
@@ -1135,6 +1352,139 @@ window.__ModuleLoader__.load({
         )
       }
 
+      const matchedModels = Array.isArray(modelScan?.matched) ? modelScan.matched : []
+      const usableModels = matchedModels.filter((item) => item.available === true)
+      const unsupportedConfigs = Array.isArray(modelScan?.unsupported) ? modelScan.unsupported : []
+      const modelCard = h(
+        'div',
+        { className: 'sl-env-section' },
+        h('div', { className: 'sl-subtitle' }, '模型文件夹位置与自动接入'),
+        h(
+          'div',
+          { className: 'sl-desc' },
+          '指定模型所在文件夹后自动扫描其中匹配引擎配置且文件齐全的受支持模型，并自动注册到引擎。扫描只读取配置与文件名，不加载模型、不运行引擎；注册不会启动进程。',
+        ),
+        h(
+          'div',
+          { className: 'sl-env-path' },
+          h('input', {
+            className: 'sl-input sl-env-input',
+            type: 'text',
+            value: modelDir,
+            placeholder: '例如 D:\\AI\\models',
+            'aria-label': '模型文件夹位置',
+            disabled: running,
+            onChange: (event) => setModelDir(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') {
+                lastModelScanRef.current = ''
+                void scanModelsNow(modelDir)
+              }
+            },
+          }),
+          h(
+            'button',
+            {
+              className: 'sl-btn',
+              type: 'button',
+              disabled: running || modelScanning,
+              onClick: () => {
+                lastModelScanRef.current = ''
+                void scanModelsNow(modelDir)
+              },
+            },
+            modelScanning ? '扫描中…' : '扫描模型',
+          ),
+        ),
+        h(
+          'div',
+          { className: 'sl-hint' },
+          '修改路径后约 0.7 秒自动扫描；可用模型会自动接入，并出现在下方「当前模型」栏中，可分别配置参数。',
+        ),
+        modelScanning ? h('div', { className: 'sl-banner' }, '正在扫描模型…') : null,
+        modelError === '' ? null : h('div', { className: 'sl-banner sl-banner-error' }, modelError),
+        modelScan === null
+          ? null
+          : h(
+              'div',
+              { className: 'sl-env-section' },
+              h(
+                'div',
+                { className: 'sl-subtitle' },
+                `扫描结果：匹配 ${matchedModels.length} 个模型`,
+                h('span', { className: 'sl-count' }, `可接入 ${usableModels.length} 个`),
+              ),
+              h(
+                'div',
+                { className: 'sl-desc' },
+                matchedModels.length === 0
+                  ? '没有在该文件夹下找到匹配引擎 configs 的受支持模型。请确认文件夹里有所需模型文件，且 STRATA 的 configs 已有对应配置。'
+                  : usableModels.length > 0
+                    ? `已自动接入 ${usableModels.length} 个文件齐全的模型；文件不全的模型会列出但不会注册。`
+                    : '找到了匹配的模型配置，但文件都不完整，暂时不能接入。',
+              ),
+              matchedModels.length > 0
+                ? h(
+                    'div',
+                    { className: 'sl-env-list' },
+                    matchedModels.map((item, index) => {
+                      const profile = (modelScan.profiles ?? []).find(
+                        (entry) => entry.configFile === item.configFile,
+                      )
+                      const registered = profile !== undefined && item.available === true
+                      return h(
+                        'div',
+                        { key: item.configFile ?? `${item.modelName}-${index}`, className: 'sl-env-item' },
+                        h('span', {
+                          className: `sl-dot ${item.available ? (registered ? 'sl-dot-on' : 'sl-dot-wait') : 'sl-dot-off'}`,
+                        }),
+                        h(
+                          'div',
+                          { className: 'sl-env-item-body' },
+                          h(
+                            'div',
+                            { className: 'sl-label' },
+                            item.label ?? item.modelName ?? '(未命名模型)',
+                            item.family ? h('span', { className: 'sl-count' }, ` ${item.family}`) : null,
+                          ),
+                          h('div', { className: 'sl-mono sl-hint' }, item.configFile ?? ''),
+                          item.available
+                            ? h(
+                                'div',
+                                { className: 'sl-hint' },
+                                `导出名: ${item.modelName ?? '—'}${profile?.id ? ` · 档案 id: ${profile.id}` : ''}`,
+                              )
+                            : h(
+                                'div',
+                                { className: 'sl-error' },
+                                `文件不全，缺少 ${item.missing?.length ?? 0} 项${
+                                  Array.isArray(item.missing) && item.missing.length > 0
+                                    ? `：${item.missing.join('、')}`
+                                    : ''
+                                }`,
+                              ),
+                        ),
+                        h(
+                          'span',
+                          { className: item.available ? 'sl-ok' : 'sl-error' },
+                          item.available ? (registered ? '已接入' : '可接入') : '不可用',
+                        ),
+                      )
+                    }),
+                  )
+                : null,
+              unsupportedConfigs.length > 0
+                ? h(
+                    'div',
+                    { className: 'sl-hint' },
+                    `另有 ${unsupportedConfigs.length} 个配置未接入（引擎组件不受支持或未安装）：${unsupportedConfigs
+                      .map((item) => item.modelName ?? item.configFile)
+                      .join('、')}`,
+                  )
+                : null,
+            ),
+      )
+
       return h(
         'div',
         { className: 'sl-card' },
@@ -1184,6 +1534,7 @@ window.__ModuleLoader__.load({
         scanning ? h('div', { className: 'sl-banner' }, '正在扫描引擎文件…') : null,
         scanError === '' ? null : h('div', { className: 'sl-banner sl-banner-error' }, scanError),
         scanCard,
+        modelCard,
         downloadCard,
       )
     }

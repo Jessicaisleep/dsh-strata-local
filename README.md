@@ -18,8 +18,9 @@
 | --- | --- |
 | 引擎启停 + 实时状态 | 设置 → 本机 STRATA（绿灯/pid/日志尾/一键启停） |
 | 启动环境检查 + 官方引擎下载 | 设置 → 本机 STRATA → 引擎状态栏上方（指定目录→自动扫描→缺失项下载） |
+| 模型文件夹扫描 + 多模型档案 | 同一环境检查栏内（指定模型文件夹→自动扫描匹配的模型→接入引擎） |
 | 模型出现在选择器 | 模型选择器里出现 `<providerId>/<模型id>` |
-| 参数调整 | 同一页的设置项，热生效不用重启 |
+| 每模型独立参数 | 同一页「当前模型」选择器 + 两段参数栏，按模型分别保存 |
 | Agent 工具 | `strata_status` / `strata_start` / `strata_stop` |
 
 ## 安装
@@ -58,10 +59,11 @@ dsh plugin --profile <profile> add github:Jessicaisleep/dsh-strata-local
 | 段 | 项数 | 生效方式 |
 | --- | --- | --- |
 | 接入 | 8 | 改完重开模型选择器 |
-| 推理参数 | 11 | 每次请求现读，热生效 |
 | 引擎托管 | 9 | 启停相关，下一次启停生效 |
 | 引擎运行时参数 | 12 | `server.py` 的启动开关，**重启引擎**生效 |
-| 引擎参数（`strata-q4-lite.exe`） | 25 | 写进派生配置的 `args`，**重启引擎**生效 |
+| 当前模型（选择器） | 1 | 切换后模型选择器与请求走该模型档案 |
+| 当前模型的推理参数 | 11 | 每个模型各自保存，每次请求现读，热生效 |
+| 当前模型的引擎参数（`strata-q4-lite.exe`） | 25 | 每个模型各自保存，写进该模型派生配置的 `args`，**重启引擎**生效 |
 
 下表只列「接入」与「推理参数」两段的主干字段。默认值按本机安装位置写好了
 （`D:\AI\strata`，端口 `8086`）。换机器只改 `strataRoot`。
@@ -79,6 +81,7 @@ dsh plugin --profile <profile> add github:Jessicaisleep/dsh-strata-local
 | `manageEngine` | `true` | 允许插件拉起引擎进程 |
 | `autoStart` | `false` | 加载时探测不到就自动拉起 |
 | `strataRoot` | `D:\AI\strata` | 含 `_control0177` 与 `configs` 的目录 |
+| `modelDir` | 空 | 模型文件夹位置；环境检查卡片里填写并自动扫描匹配的 run config |
 | `configFile` | 空 | 留空＝在 `configs/` 下自动挑（优先 `ud-q4_k_m`） |
 | `port` | `8086` | 传给引擎的 `--port` |
 | `startupWaitSeconds` | `180` | 等端口就绪的上限 |
@@ -99,9 +102,20 @@ dsh plugin --profile <profile> add github:Jessicaisleep/dsh-strata-local
 - 下载安装过程**不启动 STRATA 进程、不加载模型、不占显存**；检查只做本地目录/文件读取。
 - 兼容性：会按当前控制端 `VERSION` 过滤 `min_runtime` 高于控制端的引擎包；若已有控制端版本过旧，需要先手动更新控制端。
 
+## 模型文件夹与多模型档案
+
+同一个「启动环境检查」栏里还有「模型文件夹位置与自动接入」：
+
+1. 填模型文件夹位置（也可以沿用主配置的 `modelDir`）。页面在修改路径后约 0.7 秒自动扫描，或点「扫描模型」立即扫描。
+2. 扫描 `strataRoot/configs/*.json`，挑出模型文件路径（`own_gguf_dir` / `custom_source` / `--native-dense-gguf` 等）落在该文件夹下的配置；引擎组件须为已支持的 `strata-q4-lite` 或磁盘上存在的 exe。
+3. 匹配到的模型写入插件数据目录的 `model-profiles.json`，每个模型有独立档案（id、名称、config、family、是否可用、以及 11 项推理参数 + 25 项引擎参数）。缺少模型文件的候选项会标记「不可用」并列出缺失路径；没有对应 run config 的文件不会自动生成配置（先用 STRATA CLI 或主配置页生成一次 config）。
+4. 页面下方「当前模型」选择器切换当前档案；两段参数栏分别保存该模型的请求参数和引擎参数，标题会写明当前模型名。切换/保存不启动引擎，请求到来时由插件按当前档案准备模型。
+
+模型档案只读写 JSON、检查文件是否存在，不解析 GGUF，也不加载模型或启动引擎。
+
 ## 安全边界
 
-设置页的启停按钮与环境检查/下载走的是本插件注册的同源 HTTP 路由（`/strata-local/{status,start,stop}` 与 `/strata-local/env/{info,scan,options,download,download/status}`）：
+设置页的启停按钮、环境检查/下载与模型档案走的是本插件注册的同源 HTTP 路由（`/strata-local/{status,start,stop}`、`/strata-local/env/{info,scan,options,download,download/status}` 与 `/strata-local/models/{,scan,active,params}`）：
 
 - 只接受**同源**请求：先看 `Sec-Fetch-Site`，缺了比 `Origin` 与 `Host`，再退一步只允许回环 Host；
 - 只认 `GET` 读取、`POST` 动作，其它方法 405；
@@ -125,7 +139,7 @@ dsh plugin --profile <profile> add github:Jessicaisleep/dsh-strata-local
 node --check index.js
 node --check client.js
 # 每个 lib/*.js 同理
-node --test test/strataEnv.test.mjs
+node --test test/strataEnv.test.mjs test/modelProfiles.test.mjs
 ```
 
 本插件只注册一个 `settings.section`（`order: 41`，与 `dsh-dsml-guard` 的 40 错开，避免同序抖动）；环境检查作为「本机 STRATA」页内独立卡片渲染，不再注册第二个侧栏入口。

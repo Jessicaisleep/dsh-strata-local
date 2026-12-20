@@ -31,6 +31,13 @@ import { EngineHost, snapshot, inspectInstall, probeModels } from './lib/engine.
 import { StrataAdapter } from './lib/adapter.js'
 import { mountTools } from './lib/tools.js'
 import { mountRoutes } from './lib/routes.js'
+import {
+  activeProfileConfig,
+  configForProfile,
+  findProfile,
+  loadRegistry,
+  setActiveProfile,
+} from './lib/modelProfiles.js'
 
 /** ESM 里没有全局 require，读图时要用（延迟到真正调用时才 require）。 */
 const nodeRequire = createRequire(import.meta.url)
@@ -51,11 +58,23 @@ export async function apply(ctx, entryConfig) {
     warn: (message) => console.warn(`[dsh-strata-local] ${message}`),
   }
 
-  const engine = new EngineHost(() => config, logger)
+  // 引擎每次 spawn 都用当前 active 模型档案的参数和 configFile。
+  const engineConfigForCurrent = () => activeProfileConfig(config).config
+  const engine = new EngineHost(() => engineConfigForCurrent(), logger)
 
   /** 端点上的模型列表（缓存 3s：listModels 会被选择器频繁调用）。 */
   let modelsCache = { at: 0, ids: undefined }
   const models = async () => {
+    // 已注册的模型档案优先：即使引擎没启动，模型选择器里也要能看到它们。
+    try {
+      const registry = loadRegistry(config)
+      const profileIds = registry.profiles
+        .filter((profile) => profile.available !== false)
+        .map((profile) => profile.id)
+      if (profileIds.length > 0) return profileIds
+    } catch {
+      /* registry 读失败时退回端点探测 */
+    }
     const now = Date.now()
     if (modelsCache.ids !== undefined && now - modelsCache.at < 3000) return modelsCache.ids
     const ids = await probeModels(config.baseUrl)
@@ -66,6 +85,82 @@ export async function apply(ctx, entryConfig) {
   /** 端点健康快照（不走缓存，面板要真实读数）。 */
   const health = async (baseUrl) => snapshot(baseUrl)
   const install = (root) => inspectInstall(root)
+
+  /**
+   * 处理一次模型请求：找到对应档案、切换 active 模型，必要时才拉起/重启托管引擎。
+   * 注意：这里只在“真的有请求要发”时做，不会在插件加载或设置页保存时启动引擎。
+   * 没有 profile 时退回旧的单模型行为。
+   */
+  const prepareRequest = async (requestedModel, signal) => {
+    const base = config
+    let registry
+    try {
+      registry = loadRegistry(base)
+    } catch {
+      registry = undefined
+    }
+    const profile = registry === undefined ? undefined : findProfile(registry, requestedModel)
+    if (profile === undefined) {
+      const model =
+        typeof requestedModel === 'string' && requestedModel !== ''
+          ? requestedModel
+          : base.modelId !== ''
+            ? base.modelId
+            : 'qwen4-35b-a3b-ud-q4_k_m'
+      return { config: base, model }
+    }
+    if (registry.activeId !== profile.id) {
+      try {
+        setActiveProfile(base, profile.id)
+      } catch {
+        /* 持久化失败时仍在内存里用本 profile 的配置，不阻塞请求 */
+      }
+      registry.activeId = profile.id
+    }
+    if (base.manageEngine === true) {
+      if (signal?.aborted) {
+        return {
+          error: {
+            message: '请求已取消，未启动引擎',
+            code: 'STRATA_MODEL_PREPARE_ABORTED',
+          },
+        }
+      }
+      let status = engine.status()
+      if (status.alive && status.profileId !== profile.id) {
+        await engine.stop()
+        status = engine.status()
+      }
+      if (status.phase === 'starting' && status.alive) {
+        const ready = await engine.waitReady()
+        if (!ready.ok) {
+          return {
+            error: {
+              message: `模型 ${profile.label} 的引擎尚未就绪：${ready.error}`,
+              code: 'STRATA_MODEL_START_FAILED',
+            },
+          }
+        }
+      } else if (!engine.alive) {
+        const endpoint = await health(base.baseUrl)
+        if (!endpoint.running) {
+          const started = await engine.start()
+          if (!started.ok) {
+            return {
+              error: {
+                message: `启动模型 ${profile.label} 的引擎失败：${started.error}`,
+                code: 'STRATA_MODEL_START_FAILED',
+              },
+            }
+          }
+        }
+      }
+    }
+    return {
+      config: configForProfile(base, profile),
+      model: profile.modelName !== '' ? profile.modelName : profile.id,
+    }
+  }
 
   // image 解析：宿主的 image 块只带 attachment 引用，要换成 data URL 才能发
   // 给 OpenAI 兼容端点。服务必须每次现取（可能还没加载完），不能在这里固化。
@@ -87,6 +182,7 @@ export async function apply(ctx, entryConfig) {
   const adapter = new StrataAdapter({
     getConfig: () => ({ ...config, resolveImage }),
     models,
+    prepareRequest,
   })
 
   // ── provider 注册 ────────────────────────────────────────────────────────
@@ -173,7 +269,7 @@ export async function apply(ctx, entryConfig) {
       }
       const dispose = mountRoutes(webServer, { getConfig: () => config, engine, health, install })
       logger.info(
-        `已挂载 8 条设置页路由（/strata-local/status|start|stop|env/info|env/scan|env/options|env/download|env/download/status）`,
+        `已挂载 12 条设置页路由（/strata-local/status|start|stop|env/info|env/scan|env/options|env/download|env/download/status|models|models/scan|models/active|models/params）`,
       )
       return () => {
         try {
