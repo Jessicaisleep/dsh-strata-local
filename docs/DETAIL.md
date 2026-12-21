@@ -313,8 +313,8 @@ STRATA 终端升级后控制端目录名会随版本变化（从 `_control0177` 
 `POST llama/start|stop` 五条同源路由；`/strata-local/status|start|stop` 始终
 只操作 STRATA 引擎，不受 `llamaEnabled` 影响。`index.js` 的 `models()` 在
 `llamaEnabled=true` 时把 llama-server 的模型别名**追加**到 STRATA 模型列表后，
-不替换原有模型；`prepareRequest()` 只有收到该别名时才把这一次请求发到
-llama-server，其余模型仍走 STRATA 引擎。`autoStart` 仍然只负责 STRATA 引擎，
+不替换原有模型；`prepareRequest()` 只有收到该别名时才由 STRATA 这一层把这一次
+请求转给 llama-server，其余模型仍走 STRATA 引擎。`autoStart` 仍然只负责 STRATA 引擎，
 不自动拉起 llama-server。前端 `LlamaPanel` 放在「本机 STRATA」设置页的环境
 检查卡片与引擎状态卡之间；`llamaEnabled` 默认 `false`，不勾选时不改变原有
 STRATA 引擎行为。

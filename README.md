@@ -118,9 +118,9 @@ dsh plugin --profile <profile> add github:Jessicaisleep/dsh-strata-local
 
 ## 可选 llama-server 接入
 
-同一页、环境检查栏下方新增「llama-server 接入（可选模型）」卡片，用于通过 `llama-server.exe` 的 OpenAI 兼容端点接入 Gemma 等 GGUF 模型（默认路径已按本机 `D:\AI\llama\llama-server.exe` 与 Gemma-4-26B-A4B RPBizkit v2 配好）：
+同一页、环境检查栏下方新增「llama-server 自定义模型 API（可选）」卡片，用于把 `llama-server.exe` 的 OpenAI 兼容端点作为 STRATA 不支持模型（Gemma 等 GGUF）的自定义模型 API 后端（默认路径已按本机 `D:\AI\llama\llama-server.exe` 与 Gemma-4-26B-A4B RPBizkit v2 配好）。DSH 始终只连本插件的「本机 STRATA」provider，不另开绕过 STRATA 的 provider：
 
-1. **启用开关**：勾选后 DSH 模型选择器里会**额外**出现一个 llama-server 模型（id 为 `llamaAlias`），与 STRATA 引擎的模型并存；只有选中这个模型时，请求才发往 `http://127.0.0.1:<llamaPort>/v1`，其他模型仍走 STRATA 引擎。启用本身不启动 llama-server。
+1. **启用开关**：勾选后 DSH 模型选择器里会**额外**出现一个 llama-server 模型（id 为 `llamaAlias`），与 STRATA 引擎的模型并存；只有选中这个模型时，由 STRATA 这一层把请求转给 `http://127.0.0.1:<llamaPort>/v1`，其他模型仍走 STRATA 引擎。启用本身不启动 llama-server。
 2. **服务参数**：`llama-server.exe` 路径、GGUF 模型、MTP/DFlash 草稿模型（可空）、草稿方式（`draft-mtp` / `draft-dflash2` / `none`）、草稿最大 token、端口（默认 9931）、上下文大小（默认 8192）、模型别名、追加参数（默认 `--jinja -fa on`）。
 3. **环境检测**：点「检测 llama-server 环境」只检查程序和 GGUF 是否存在（草稿模型为可选项），不启动进程、不加载模型、不占显存。
 4. **启停按钮**：「启动 llama-server」「停止 llama-server」只管理该插件自己拉起的进程（`taskkill /T /F` 整棵进程树）；端口已有外部 llama-server 时不会重复启动，也不会杀外部进程。

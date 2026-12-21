@@ -567,7 +567,7 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'sl-title' },
           h('span', { className: `sl-dot ${dot}` }),
-          'llama-server 接入（可选模型）',
+          'llama-server 自定义模型 API（可选）',
           h(
             'button',
             {
@@ -586,15 +586,15 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'sl-desc' },
-          '开启后在 DSH 的模型列表里额外增加一个 llama-server 模型，与 STRATA 引擎的模型并存；只有选中该模型时请求才发给本机 llama-server 的 OpenAI 兼容端点，其他模型继续走 STRATA 引擎。启用不会自动启动服务；环境检测只检查文件是否存在，不启动进程、不加载模型。',
+          'DSH 始终只连本插件的「本机 STRATA」provider。开启后模型列表额外出现 llama-server 的模型，作为 STRATA 引擎不支持模型（如 Gemma4）的自定义模型 API 后端；选中它时由 STRATA 这一层转给本机 llama-server，其他模型继续由 STRATA 引擎处理。启用不会自动启动服务；环境检测只检查文件是否存在，不加载模型。',
         ),
         row(
-          '在 DSH 中提供 llama-server 模型',
+          '启用 llama-server 自定义模型 API',
           '开启后模型选择器里会多出这个 llama-server 模型（如 Gemma4）；它不会替换 STRATA 引擎的模型。',
           h(Checkbox, {
             checked: enabled,
             disabled: locked,
-            label: '启用 llama-server 模型',
+            label: '启用 llama-server 自定义模型 API',
             onToggle: (next) => write('llamaEnabled', next),
           }),
         ),
@@ -734,7 +734,7 @@ window.__ModuleLoader__.load({
         ),
         enabled
           ? null
-          : h('div', { className: 'sl-hint' }, '请先勾选「启用 llama-server 模型」再启动服务。'),
+          : h('div', { className: 'sl-hint' }, '请先勾选「启用 llama-server 自定义模型 API」再启动服务。'),
         scan === undefined
           ? null
           : h(
