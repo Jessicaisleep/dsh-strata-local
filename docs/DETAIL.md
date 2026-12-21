@@ -310,11 +310,14 @@ STRATA 终端升级后控制端目录名会随版本变化（从 `_control0177` 
   用 `taskkill /T /F` 清理进程树。
 
 `lib/routes.js` 新增 `GET llama/info`、`POST llama/scan`、`GET llama/status`、
-`POST llama/start|stop` 五条同源路由；`index.js` 的 `models()`、
-`prepareRequest()`、请求适配器与 `autoStart` 在 `llamaEnabled=true` 时改走
-llama-server 端点，`true/false` 切换后不启动任何进程。前端 `LlamaPanel` 放在
-「本机 STRATA」设置页的环境检查卡片与引擎状态卡之间；`llamaEnabled` 默认
-`false`，不勾选时不改变原有 STRATA 引擎行为。
+`POST llama/start|stop` 五条同源路由；`/strata-local/status|start|stop` 始终
+只操作 STRATA 引擎，不受 `llamaEnabled` 影响。`index.js` 的 `models()` 在
+`llamaEnabled=true` 时把 llama-server 的模型别名**追加**到 STRATA 模型列表后，
+不替换原有模型；`prepareRequest()` 只有收到该别名时才把这一次请求发到
+llama-server，其余模型仍走 STRATA 引擎。`autoStart` 仍然只负责 STRATA 引擎，
+不自动拉起 llama-server。前端 `LlamaPanel` 放在「本机 STRATA」设置页的环境
+检查卡片与引擎状态卡之间；`llamaEnabled` 默认 `false`，不勾选时不改变原有
+STRATA 引擎行为。
 
 验证口径（2026-12-21）：`npm test` 8/8（原 7 项 + llama 环境检测/参数测试），
 `node --check` 全文件通过；真实扫描 `D:\AI\strata` 为 `ok:true, missingCount:0,

@@ -1,6 +1,6 @@
 # dsh-strata-local
 
-在 DeepSeek Harness 里**启动 / 停止本机 STRATA(Qwen4) 推理引擎**，并把它暴露成一个标准的 LLM provider —— 模型直接出现在 DSH 的模型选择器里，对话、工具调用、推理块全走 DSH 自己的协议。也可以把本机 **llama-server** 作为可选接入（含独立环境检测与启停按钮）。
+在 DeepSeek Harness 里**启动 / 停止本机 STRATA(Qwen4) 推理引擎**，并把它暴露成一个标准的 LLM provider —— 模型直接出现在 DSH 的模型选择器里，对话、工具调用、推理块全走 DSH 自己的协议。也可以把本机 **llama-server** 作为可选模型接入同一个插件（含独立环境检测与启停按钮），与 STRATA 引擎的模型并存。
 
 ## 它解决什么问题
 
@@ -118,15 +118,15 @@ dsh plugin --profile <profile> add github:Jessicaisleep/dsh-strata-local
 
 ## 可选 llama-server 接入
 
-同一页、环境检查栏下方新增「llama-server 接入（可选）」卡片，用于通过 `llama-server.exe` 的 OpenAI 兼容端点接入 Gemma 等 GGUF 模型（默认路径已按本机 `D:\AI\llama\llama-server.exe` 与 Gemma-4-26B-A4B RPBizkit v2 配好）：
+同一页、环境检查栏下方新增「llama-server 接入（可选模型）」卡片，用于通过 `llama-server.exe` 的 OpenAI 兼容端点接入 Gemma 等 GGUF 模型（默认路径已按本机 `D:\AI\llama\llama-server.exe` 与 Gemma-4-26B-A4B RPBizkit v2 配好）：
 
-1. **启用开关**：勾选后插件把 LLM 请求改发到 `http://127.0.0.1:<llamaPort>/v1`，可选模型 id 使用 `llamaAlias`；不勾选时仍走原 STRATA 引擎。
+1. **启用开关**：勾选后 DSH 模型选择器里会**额外**出现一个 llama-server 模型（id 为 `llamaAlias`），与 STRATA 引擎的模型并存；只有选中这个模型时，请求才发往 `http://127.0.0.1:<llamaPort>/v1`，其他模型仍走 STRATA 引擎。启用本身不启动 llama-server。
 2. **服务参数**：`llama-server.exe` 路径、GGUF 模型、MTP/DFlash 草稿模型（可空）、草稿方式（`draft-mtp` / `draft-dflash2` / `none`）、草稿最大 token、端口（默认 9931）、上下文大小（默认 8192）、模型别名、追加参数（默认 `--jinja -fa on`）。
 3. **环境检测**：点「检测 llama-server 环境」只检查程序和 GGUF 是否存在（草稿模型为可选项），不启动进程、不加载模型、不占显存。
 4. **启停按钮**：「启动 llama-server」「停止 llama-server」只管理该插件自己拉起的进程（`taskkill /T /F` 整棵进程树）；端口已有外部 llama-server 时不会重复启动，也不会杀外部进程。
 5. **状态卡**：显示端点是否响应、托管 pid、启动阶段（预热/失败）与日志尾，并自动轮询。
 
-llama-server 的启动/日志/进程管理在 `lib/llamaServer.js`；路由为 `GET/POST /strata-local/llama/{info,scan,status,start,stop}`。检查与启停只在该可选功能启用时接管请求；默认 `llamaEnabled=false`。
+llama-server 的启动/日志/进程管理在 `lib/llamaServer.js`；路由为 `GET/POST /strata-local/llama/{info,scan,status,start,stop}`。`/strata-local/status|start|stop` 始终只控制 STRATA 引擎，不会因为开启 llama-server 模型而改道。默认 `llamaEnabled=false`，关闭时只暴露 STRATA 引擎模型。
 
 ## 安全边界
 
@@ -144,7 +144,7 @@ llama-server 的启动/日志/进程管理在 `lib/llamaServer.js`；路由为 `
 
 - 只支持 Windows 的进程树回收（`taskkill /T /F`）。非 Windows 上 `forceKill` 会退化成 `child.kill()`。
 - 引擎必须在 `configs/` 下至少有一个 `.json`。纯手写命令行启动的话，把 `manageEngine` 关掉、只当客户端用。
-- llama-server 不会自动下载：需要自己准备 `llama-server.exe` 与 GGUF 文件，并在卡片中填路径；插件只负责检测、启动、停止和转发请求。
+- llama-server 不会自动下载：需要自己准备 `llama-server.exe` 与 GGUF 文件，并在卡片中填路径；插件只负责检测、启动、停止，并在 DSH 选中对应模型时把请求转发给它。
 - 环境检查下载只支持官方 feed 提供包的平台，并依赖系统 `tar`（Windows 自带 `tar.exe`）；空目录首次下载只安装控制端与引擎文件，不会自动创建 `configs/*.json`（首次启动 STRATA 时生成，或在主设置页指定配置）。
 - 原配置里的 `user_args` 会在每次启动时盖到 `args` 上（`server.py` 的「人手选项优先」策略）。插件写派生配置时会把**自己动过的** flag 从派生副本的 `user_args` 里摘掉，所以你改的项一定生效；但如果你在插件之外手写了别的 `user_args`，它们照旧优先 —— 这是原引擎的既定行为，插件不去动。
 - 图片输入走 `attachments` 服务解析成 data URL，单张上限 8 MB。引擎侧是否真支持视觉取决于它自己的 `--vision` 开关。

@@ -98,7 +98,11 @@ test('mountRoutes exposes env routes with method and same-origin guards', async 
       },
     }
     const runtime = {
-      getConfig: () => ({ strataRoot: root, baseUrl: 'http://127.0.0.1:8086' }),
+      getConfig: () => ({
+        strataRoot: root,
+        baseUrl: 'http://127.0.0.1:8086',
+        llamaEnabled: true,
+      }),
       engine: { status: () => ({ phase: 'idle' }) },
       llama: {
         status: () => ({ phase: 'idle', alive: false }),
@@ -174,8 +178,13 @@ test('mountRoutes exposes env routes with method and same-origin guards', async 
 
       const llamaInfo = await call('/strata-local/llama/info', 'GET')
       assert.equal(llamaInfo.status, 200)
-      assert.equal(llamaInfo.json.enabled, false)
+      assert.equal(llamaInfo.json.enabled, true)
       assert.equal(llamaInfo.json.baseUrl, 'http://127.0.0.1:9931')
+
+      // 开启 llama 模型不得改变 STRATA 引擎的状态/启停路由。
+      const engineStatus = await call('/strata-local/status', 'GET')
+      assert.equal(engineStatus.status, 200)
+      assert.equal(engineStatus.json.backend, 'strata')
 
       const llamaStart = await call('/strata-local/llama/start', 'POST', {})
       assert.equal(llamaStart.status, 409)

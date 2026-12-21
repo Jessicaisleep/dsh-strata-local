@@ -567,7 +567,7 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'sl-title' },
           h('span', { className: `sl-dot ${dot}` }),
-          'llama-server 接入（可选）',
+          'llama-server 接入（可选模型）',
           h(
             'button',
             {
@@ -586,15 +586,15 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'sl-desc' },
-          '开启后插件把请求改发到本机 llama-server 的 OpenAI 兼容端点，替代 STRATA 引擎；不启用时不会启动 llama-server，也不会占用显存。环境检测只检查文件是否存在，不启动进程、不加载模型。',
+          '开启后在 DSH 的模型列表里额外增加一个 llama-server 模型，与 STRATA 引擎的模型并存；只有选中该模型时请求才发给本机 llama-server 的 OpenAI 兼容端点，其他模型继续走 STRATA 引擎。启用不会自动启动服务；环境检测只检查文件是否存在，不启动进程、不加载模型。',
         ),
         row(
-          '启用 llama-server 接入',
-          '开启后请求改发到 llama-server；关闭时仍保留 STRATA 引擎接入。',
+          '在 DSH 中提供 llama-server 模型',
+          '开启后模型选择器里会多出这个 llama-server 模型（如 Gemma4）；它不会替换 STRATA 引擎的模型。',
           h(Checkbox, {
             checked: enabled,
             disabled: locked,
-            label: '启用 llama-server 接入',
+            label: '启用 llama-server 模型',
             onToggle: (next) => write('llamaEnabled', next),
           }),
         ),
@@ -734,7 +734,7 @@ window.__ModuleLoader__.load({
         ),
         enabled
           ? null
-          : h('div', { className: 'sl-hint' }, '请先勾选「启用 llama-server 接入」再启动服务。'),
+          : h('div', { className: 'sl-hint' }, '请先勾选「启用 llama-server 模型」再启动服务。'),
         scan === undefined
           ? null
           : h(

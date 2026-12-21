@@ -67,21 +67,29 @@ export async function apply(ctx, entryConfig) {
   /** 端点上的模型列表（缓存 3s：listModels 会被选择器频繁调用）。 */
   let modelsCache = { at: 0, ids: undefined }
   const models = async () => {
-    if (config.llamaEnabled) return [llamaModelAlias(config)]
     // 已注册的模型档案优先：即使引擎没启动，模型选择器里也要能看到它们。
+    let ids
     try {
       const registry = loadRegistry(config)
       const profileIds = registry.profiles
         .filter((profile) => profile.available !== false)
         .map((profile) => profile.id)
-      if (profileIds.length > 0) return profileIds
+      if (profileIds.length > 0) ids = profileIds
     } catch {
       /* registry 读失败时退回端点探测 */
     }
-    const now = Date.now()
-    if (modelsCache.ids !== undefined && now - modelsCache.at < 3000) return modelsCache.ids
-    const ids = await probeModels(config.baseUrl)
-    modelsCache = { at: now, ids }
+    if (ids === undefined) {
+      const now = Date.now()
+      if (modelsCache.ids !== undefined && now - modelsCache.at < 3000) ids = modelsCache.ids
+      else {
+        ids = await probeModels(config.baseUrl)
+        modelsCache = { at: now, ids }
+      }
+    }
+    // llama-server 模型是额外选项：与 STRATA 引擎的模型并存，不替换引擎。
+    if (config.llamaEnabled === true) {
+      return [...(Array.isArray(ids) ? ids : []), llamaModelAlias(config)]
+    }
     return ids
   }
 
@@ -96,44 +104,32 @@ export async function apply(ctx, entryConfig) {
    */
   const prepareRequest = async (requestedModel, signal) => {
     const base = config
-    if (base.llamaEnabled) {
-      if (base.manageEngine === true) {
-        if (signal?.aborted) {
-          return {
-            error: {
-              message: '请求已取消，未启动 llama-server',
-              code: 'STRATA_MODEL_PREPARE_ABORTED',
-            },
-          }
+    // 只有用户明确选择了 llama-server 的模型别名时才走 llama-server。
+    if (
+      base.llamaEnabled === true &&
+      typeof requestedModel === 'string' &&
+      requestedModel === llamaModelAlias(base)
+    ) {
+      if (signal?.aborted) {
+        return {
+          error: { message: '请求已取消', code: 'STRATA_MODEL_PREPARE_ABORTED' },
         }
-        const status = llama.status()
-        if (status.alive && status.phase === 'starting') {
-          const ready = await llama.waitReady()
-          if (!ready.ok) {
-            return {
-              error: {
-                message: `llama-server 尚未就绪：${ready.error}`,
-                code: 'STRATA_MODEL_START_FAILED',
-              },
-            }
-          }
-        } else if (!llama.alive) {
-          const endpoint = await health(llamaBaseUrl(base))
-          if (!endpoint.running) {
-            const started = await llama.start()
-            if (!started.ok) {
-              return {
-                error: {
-                  message: `启动 llama-server 失败：${started.error}`,
-                  code: 'STRATA_MODEL_START_FAILED',
-                },
-              }
-            }
-          }
+      }
+      const endpoint = await health(llamaBaseUrl(base))
+      if (!endpoint.running) {
+        return {
+          error: {
+            message: 'llama-server 尚未运行，请先在「本机 STRATA」设置页启动 llama-server',
+            code: 'STRATA_LLAMA_NOT_RUNNING',
+          },
         }
       }
       return {
-        config: { ...base, baseUrl: llamaBaseUrl(base) },
+        config: {
+          ...base,
+          baseUrl: llamaBaseUrl(base),
+          contextWindow: Number(base.llamaContextSize) > 0 ? Number(base.llamaContextSize) : base.contextWindow,
+        },
         model: llamaModelAlias(base),
       }
     }
@@ -224,11 +220,7 @@ export async function apply(ctx, entryConfig) {
   }
 
   const adapter = new StrataAdapter({
-    getConfig: () => ({
-      ...config,
-      baseUrl: config.llamaEnabled ? llamaBaseUrl(config) : config.baseUrl,
-      resolveImage,
-    }),
+    getConfig: () => ({ ...config, resolveImage }),
     models,
     prepareRequest,
   })
@@ -256,7 +248,7 @@ export async function apply(ctx, entryConfig) {
         id,
         name: id,
         contextWindow:
-          config.llamaEnabled && Number(config.llamaContextSize) > 0
+          config.llamaEnabled === true && id === llamaModelAlias(config) && Number(config.llamaContextSize) > 0
             ? Number(config.llamaContextSize)
             : config.contextWindow,
         maxTokens: config.maxOutput,
@@ -334,15 +326,10 @@ export async function apply(ctx, entryConfig) {
 
   // ── 引擎自启 ────────────────────────────────────────────────────────────
   if (config.enabled && config.manageEngine && config.autoStart) {
-    const activeBaseUrl = config.llamaEnabled ? llamaBaseUrl(config) : config.baseUrl
-    const existing = await probeModels(activeBaseUrl)
+    const existing = await probeModels(config.baseUrl)
     if (existing === undefined) {
-      logger.info(
-        config.llamaEnabled
-          ? 'autoStart 已开启且端点无响应，正在拉起 llama-server…'
-          : 'autoStart 已开启且端点无响应，正在拉起引擎…',
-      )
-      const result = config.llamaEnabled ? await llama.start() : await engine.start()
+      logger.info('autoStart 已开启且端点无响应，正在拉起引擎…')
+      const result = await engine.start()
       if (result.ok) logger.info(`引擎已就绪（pid ${result.pid}，模型 ${result.models.join(', ')}）`)
       else logger.warn(`引擎自启失败：${result.error}`)
     } else {
