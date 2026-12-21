@@ -7,6 +7,7 @@ import test from 'node:test'
 
 import { scanEnvironment, verifyEd25519 } from '../lib/strataEnv.js'
 import { mountRoutes } from '../lib/routes.js'
+import { buildLlamaArgs, scanLlamaEnvironment } from '../lib/llamaServer.js'
 
 async function writeFileAt(path, text = '') {
   await mkdir(dirname(path), { recursive: true })
@@ -47,12 +48,12 @@ test('scanEnvironment reports an empty directory as missing required files', asy
 test('scanEnvironment accepts a complete synthetic q4_lite installation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'strata-env-ok-'))
   try {
-    const control = join(root, '_control0177')
+    const control = join(root, '_control0187')
     await writeFileAt(join(control, 'strata.py'), '# control')
     await writeFileAt(join(control, 'bin', 'strata.cmd'), '@echo off')
     await writeFileAt(join(control, 'python', 'python.exe'), 'stub')
     await writeFileAt(join(control, 'serve', 'server.py'), '# server')
-    await writeFileAt(join(control, 'VERSION'), '0.1.85\n')
+    await writeFileAt(join(control, 'VERSION'), '0.1.87\n')
     const engine = join(
       root,
       'components',
@@ -99,6 +100,12 @@ test('mountRoutes exposes env routes with method and same-origin guards', async 
     const runtime = {
       getConfig: () => ({ strataRoot: root, baseUrl: 'http://127.0.0.1:8086' }),
       engine: { status: () => ({ phase: 'idle' }) },
+      llama: {
+        status: () => ({ phase: 'idle', alive: false }),
+        startInBackground: () => {},
+        start: async () => ({ ok: true, pid: 1, models: ['stub'] }),
+        stop: async () => ({ ok: true }),
+      },
       health: async () => ({ running: false }),
       install: () => ({ ok: true }),
     }
@@ -114,10 +121,15 @@ test('mountRoutes exposes env routes with method and same-origin guards', async 
         '/strata-local/models/scan',
         '/strata-local/models/active',
         '/strata-local/models/params',
+        '/strata-local/llama/info',
+        '/strata-local/llama/scan',
+        '/strata-local/llama/status',
+        '/strata-local/llama/start',
+        '/strata-local/llama/stop',
       ]) {
         assert.equal(typeof routes.get(path), 'function', `missing route ${path}`)
       }
-      assert.equal(routes.size, 12)
+      assert.equal(routes.size, 17)
 
       const call = async (path, method, body, headers = {}) => {
         const request = {
@@ -159,9 +171,87 @@ test('mountRoutes exposes env routes with method and same-origin guards', async 
       const status = await call('/strata-local/env/download/status', 'GET')
       assert.equal(status.status, 200)
       assert.equal(status.json.job, null)
+
+      const llamaInfo = await call('/strata-local/llama/info', 'GET')
+      assert.equal(llamaInfo.status, 200)
+      assert.equal(llamaInfo.json.enabled, false)
+      assert.equal(llamaInfo.json.baseUrl, 'http://127.0.0.1:9931')
+
+      const llamaStart = await call('/strata-local/llama/start', 'POST', {})
+      assert.equal(llamaStart.status, 409)
+
+      const llamaStatus = await call('/strata-local/llama/status', 'GET')
+      assert.equal(llamaStatus.status, 200)
+      assert.equal(llamaStatus.json.scan.ok, false)
     } finally {
       dispose()
     }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('llama-server environment scan and args builder', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'strata-llama-'))
+  try {
+    const server = join(root, 'llama-server.exe')
+    const model = join(root, 'model.gguf')
+    const draft = join(root, 'draft.gguf')
+    await writeFile(server, 'stub')
+    await writeFile(model, 'stub')
+    await writeFile(draft, 'stub')
+
+    const okScan = scanLlamaEnvironment({
+      llamaServerPath: server,
+      llamaModelPath: model,
+      llamaDraftPath: draft,
+    })
+    assert.equal(okScan.ok, true)
+    assert.equal(okScan.missingCount, 0)
+    assert.equal(okScan.requiredCount, 2)
+    assert.equal(okScan.draftOk, true)
+
+    const args = buildLlamaArgs({
+      llamaServerPath: server,
+      llamaModelPath: model,
+      llamaDraftPath: draft,
+      llamaDraftType: 'draft-mtp',
+      llamaDraftMax: 4,
+      llamaPort: 9931,
+      llamaContextSize: 8192,
+      llamaAlias: 'gemma4',
+      llamaExtraArgs: '--jinja -fa on',
+    })
+    assert.deepEqual(args.slice(0, 2), ['-m', model])
+    assert.equal(args.includes('--host'), true)
+    assert.equal(args.includes('127.0.0.1'), true)
+    assert.equal(args.includes('--port'), true)
+    assert.equal(args.includes('9931'), true)
+    assert.equal(args.includes('--alias'), true)
+    assert.equal(args.includes('gemma4'), true)
+    assert.equal(args.includes('-md'), true)
+    assert.equal(args.includes(draft), true)
+    assert.equal(args.includes('--spec-type'), true)
+    assert.equal(args.includes('draft-mtp'), true)
+    assert.equal(args.includes('--spec-draft-n-max'), true)
+    assert.equal(args.includes('4'), true)
+
+    const noDraftArgs = buildLlamaArgs({
+      llamaModelPath: model,
+      llamaDraftPath: draft,
+      llamaDraftType: 'none',
+    })
+    assert.equal(noDraftArgs.includes('-md'), false)
+    assert.equal(noDraftArgs.includes('--spec-type'), false)
+
+    const missing = scanLlamaEnvironment({
+      llamaServerPath: '',
+      llamaModelPath: '',
+      llamaDraftPath: join(root, 'missing.gguf'),
+    })
+    assert.equal(missing.ok, false)
+    assert.equal(missing.missingCount, 2)
+    assert.equal(missing.optionalMissing.length, 1)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

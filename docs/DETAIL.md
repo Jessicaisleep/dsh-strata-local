@@ -232,7 +232,7 @@ Error: tool "strata_status" returned invalid output: value is not lossless JSON
 `settings.section`：环境检查作为「本机 STRATA」设置页（`order: 41`）内、位于
 「引擎状态」卡片上方的一张独立卡片渲染。所有必需项集中在 `scanEnvironment(root)`：
 
-- 控制端：`_control0177/{strata.py,bin/strata.cmd,python/python.exe,serve/server.py}`；
+- 控制端：自动扫描 `_control*`（读取各自 `VERSION`，优先版本号最大者，例如 `_control0187/{strata.py,bin/strata.cmd,python/python.exe,serve/server.py}`）；不再把 `_control0177` 写死；
 - 组件：`components/` 与 `configs/*.json` 里 `exe: component:<id>` 引用的引擎
   （无配置时默认 `strata-q4-lite`，即 `components/shapes/q4_lite/engine`）；
 - `configs` 是可选项，缺失不影响引擎完整性判定；只用于提示启动配置未生成。
@@ -246,7 +246,7 @@ Error: tool "strata_status" returned invalid output: value is not lossless JSON
 检查归档成员不存在绝对路径/`..`；解压到安装根下的临时目录，校验
 `engine-component.json`（身份/版本/平台/后端/构建号、manifest SHA-256）与
 `files[]` 中每个文件的字节数与 SHA-256，全部通过后 `rename` 到最终目录。
-已有 `_control0177` 或目标引擎目录绝不覆盖；控制端目录存在但不完整时直接
+已有 `_control*` 或目标引擎目录绝不覆盖；控制端目录存在但不完整时直接
 阻止自动重装。安装期间不会 spawn STRATA / 加载模型。
 
 `lib/routes.js` 新增 5 条同源路由：`GET env/info`、`POST env/scan`、
@@ -289,3 +289,37 @@ CLI 的职责。缺少文件的配置会显示 `available=false` 与 `missing[]`
 3 项：扫描/注册/参数隔离/切换 active）；实扫 `D:\AI\strata` 的 3 个 config，
 匹配到 qwen4 q4_k_m（available）与 q6_k_xl（missing，4 个路径）；jsdom 渲染校验
 标题含当前模型名、切换后参数栏标题跟着变、POST active/params 正确，未启动引擎。
+
+## 十五、控制端动态发现与可选 llama-server 接入
+
+STRATA 终端升级后控制端目录名会随版本变化（从 `_control0177` 到
+`_control0187`）。插件新增 `lib/controlDir.js`：扫描安装根下所有匹配
+`_control*` 的目录，读取其中的 `VERSION`，按版本号排序并取最大者；
+`scanEnvironment`、`buildOptions`、安装目标目录与 `EngineHost.inspectInstall`
+都改为使用动态控制端目录，旧 root 仍能正常匹配 `_control0177`。
+
+可选 llama-server 接入在 `lib/llamaServer.js`：
+
+- `scanLlamaEnvironment(config)` 只检查 `llama-server.exe`、GGUF 模型与可选草稿
+  文件是否存在，不做网络请求、不启动进程、不读模型；
+- `buildLlamaArgs(config)` 生成 `-m <model> --host 127.0.0.1 --port <port>
+  --alias <alias>`，可选 `--ctx-size`、`-md <draft> --spec-type <type>
+  --spec-draft-n-max <n>`，`draftType=none` 时不传草稿参数；
+- `LlamaHost` 只管理自己 spawn 的子进程，复用 `probeModels` 等待端口就绪；
+  端口上已有外部服务时拒绝重复启动，`stop()` 只停自己启动的进程，Windows 上
+  用 `taskkill /T /F` 清理进程树。
+
+`lib/routes.js` 新增 `GET llama/info`、`POST llama/scan`、`GET llama/status`、
+`POST llama/start|stop` 五条同源路由；`index.js` 的 `models()`、
+`prepareRequest()`、请求适配器与 `autoStart` 在 `llamaEnabled=true` 时改走
+llama-server 端点，`true/false` 切换后不启动任何进程。前端 `LlamaPanel` 放在
+「本机 STRATA」设置页的环境检查卡片与引擎状态卡之间；`llamaEnabled` 默认
+`false`，不勾选时不改变原有 STRATA 引擎行为。
+
+验证口径（2026-12-21）：`npm test` 8/8（原 7 项 + llama 环境检测/参数测试），
+`node --check` 全文件通过；真实扫描 `D:\AI\strata` 为 `ok:true, missingCount:0,
+controlDirExists:true`；真实默认 llama 配置扫描为 `ok:true, passed:2/2,
+serverOk/modelOk/draftOk:true`，全程未启动模型或引擎；jsdom 独立 UI 测试
+（React 18 + jsdom 24，临时目录）通过标题/字段/检测/启停调用断言
+（`PANEL_TEXT_OK`、`SCAN_CLICK_OK`、`START_STOP_OK`），测试脚本与依赖只存在
+临时目录，不进入插件包。

@@ -31,6 +31,7 @@ import { EngineHost, snapshot, inspectInstall, probeModels } from './lib/engine.
 import { StrataAdapter } from './lib/adapter.js'
 import { mountTools } from './lib/tools.js'
 import { mountRoutes } from './lib/routes.js'
+import { LlamaHost, llamaBaseUrl, llamaModelAlias } from './lib/llamaServer.js'
 import {
   activeProfileConfig,
   configForProfile,
@@ -61,10 +62,12 @@ export async function apply(ctx, entryConfig) {
   // 引擎每次 spawn 都用当前 active 模型档案的参数和 configFile。
   const engineConfigForCurrent = () => activeProfileConfig(config).config
   const engine = new EngineHost(() => engineConfigForCurrent(), logger)
+  const llama = new LlamaHost(() => config, logger)
 
   /** 端点上的模型列表（缓存 3s：listModels 会被选择器频繁调用）。 */
   let modelsCache = { at: 0, ids: undefined }
   const models = async () => {
+    if (config.llamaEnabled) return [llamaModelAlias(config)]
     // 已注册的模型档案优先：即使引擎没启动，模型选择器里也要能看到它们。
     try {
       const registry = loadRegistry(config)
@@ -93,6 +96,47 @@ export async function apply(ctx, entryConfig) {
    */
   const prepareRequest = async (requestedModel, signal) => {
     const base = config
+    if (base.llamaEnabled) {
+      if (base.manageEngine === true) {
+        if (signal?.aborted) {
+          return {
+            error: {
+              message: '请求已取消，未启动 llama-server',
+              code: 'STRATA_MODEL_PREPARE_ABORTED',
+            },
+          }
+        }
+        const status = llama.status()
+        if (status.alive && status.phase === 'starting') {
+          const ready = await llama.waitReady()
+          if (!ready.ok) {
+            return {
+              error: {
+                message: `llama-server 尚未就绪：${ready.error}`,
+                code: 'STRATA_MODEL_START_FAILED',
+              },
+            }
+          }
+        } else if (!llama.alive) {
+          const endpoint = await health(llamaBaseUrl(base))
+          if (!endpoint.running) {
+            const started = await llama.start()
+            if (!started.ok) {
+              return {
+                error: {
+                  message: `启动 llama-server 失败：${started.error}`,
+                  code: 'STRATA_MODEL_START_FAILED',
+                },
+              }
+            }
+          }
+        }
+      }
+      return {
+        config: { ...base, baseUrl: llamaBaseUrl(base) },
+        model: llamaModelAlias(base),
+      }
+    }
     let registry
     try {
       registry = loadRegistry(base)
@@ -180,7 +224,11 @@ export async function apply(ctx, entryConfig) {
   }
 
   const adapter = new StrataAdapter({
-    getConfig: () => ({ ...config, resolveImage }),
+    getConfig: () => ({
+      ...config,
+      baseUrl: config.llamaEnabled ? llamaBaseUrl(config) : config.baseUrl,
+      resolveImage,
+    }),
     models,
     prepareRequest,
   })
@@ -207,7 +255,10 @@ export async function apply(ctx, entryConfig) {
       return ids.map((id) => ({
         id,
         name: id,
-        contextWindow: config.contextWindow,
+        contextWindow:
+          config.llamaEnabled && Number(config.llamaContextSize) > 0
+            ? Number(config.llamaContextSize)
+            : config.contextWindow,
         maxTokens: config.maxOutput,
         inputModalities: ['text'],
       }))
@@ -267,9 +318,9 @@ export async function apply(ctx, entryConfig) {
         logger.warn('webServer 子 fiber 里仍取不到服务，设置页的启停按钮与状态卡不会工作')
         return () => {}
       }
-      const dispose = mountRoutes(webServer, { getConfig: () => config, engine, health, install })
+      const dispose = mountRoutes(webServer, { getConfig: () => config, engine, llama, health, install })
       logger.info(
-        `已挂载 12 条设置页路由（/strata-local/status|start|stop|env/info|env/scan|env/options|env/download|env/download/status|models|models/scan|models/active|models/params）`,
+        `已挂载 17 条设置页路由（/strata-local/status|start|stop|env/info|env/scan|env/options|env/download|env/download/status|models|models/scan|models/active|models/params|llama/info|llama/scan|llama/status|llama/start|llama/stop）`,
       )
       return () => {
         try {
@@ -283,10 +334,15 @@ export async function apply(ctx, entryConfig) {
 
   // ── 引擎自启 ────────────────────────────────────────────────────────────
   if (config.enabled && config.manageEngine && config.autoStart) {
-    const existing = await probeModels(config.baseUrl)
+    const activeBaseUrl = config.llamaEnabled ? llamaBaseUrl(config) : config.baseUrl
+    const existing = await probeModels(activeBaseUrl)
     if (existing === undefined) {
-      logger.info('autoStart 已开启且端点无响应，正在拉起引擎…')
-      const result = await engine.start()
+      logger.info(
+        config.llamaEnabled
+          ? 'autoStart 已开启且端点无响应，正在拉起 llama-server…'
+          : 'autoStart 已开启且端点无响应，正在拉起引擎…',
+      )
+      const result = config.llamaEnabled ? await llama.start() : await engine.start()
       if (result.ok) logger.info(`引擎已就绪（pid ${result.pid}，模型 ${result.models.join(', ')}）`)
       else logger.warn(`引擎自启失败：${result.error}`)
     } else {
@@ -300,6 +356,10 @@ export async function apply(ctx, entryConfig) {
     if (engine.alive) {
       logger.info('插件卸载，正在停止本插件托管的引擎进程')
       void engine.stop().catch(() => undefined)
+    }
+    if (llama.alive) {
+      logger.info('插件卸载，正在停止本插件托管的 llama-server 进程')
+      void llama.stop().catch(() => undefined)
     }
   })
 }

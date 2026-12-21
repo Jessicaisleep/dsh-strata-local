@@ -455,6 +455,360 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * 可选 llama-server 接入面板：字段配置 + 独立环境检测 + 服务启停。
+     * 与 EnvCheckPanel 一样，检测只读磁盘，不会加载模型。
+     */
+    function LlamaPanel({ form }) {
+      const snapshot = useFormSnapshot(form)
+      const value = snapshot.value ?? {}
+      const locked = snapshot.status !== 'ready' || snapshot.writable === false
+      const [state, setState] = React.useState({ loading: true })
+      const [busy, setBusy] = React.useState(false)
+      const [scanning, setScanning] = React.useState(false)
+      const [error, setError] = React.useState('')
+      const [note, setNote] = React.useState('')
+
+      const write = (field, next) => {
+        void form.set(field, next)
+      }
+
+      const refresh = React.useCallback(async () => {
+        const result = await api('/llama/status', { method: 'GET' }, 8000)
+        if (result.ok) {
+          setState({ loading: false, ...result.body })
+          setError('')
+        } else {
+          setError(result.body?.error ?? `HTTP ${result.status}`)
+          setState((prev) => ({ ...prev, loading: false }))
+        }
+      }, [])
+
+      React.useEffect(() => {
+        void refresh()
+        const phase = state.managed?.phase
+        const interval = phase === 'starting' ? 1500 : 5000
+        const timer = setInterval(() => void refresh(), interval)
+        return () => clearInterval(timer)
+      }, [refresh, state.managed?.phase])
+
+      const scanNow = async () => {
+        setScanning(true)
+        setError('')
+        setNote('')
+        try {
+          const result = await api('/llama/scan', {
+            method: 'POST',
+            body: JSON.stringify({
+              serverPath: value.llamaServerPath ?? '',
+              modelPath: value.llamaModelPath ?? '',
+              draftPath: value.llamaDraftPath ?? '',
+              draftType: value.llamaDraftType ?? '',
+              port: value.llamaPort ?? 9931,
+              alias: value.llamaAlias ?? '',
+            }),
+          })
+          if (result.ok) {
+            setState((prev) => ({ ...prev, scan: result.body, loading: false }))
+            setNote('环境检测完成')
+          } else {
+            setError(result.body?.error ?? `HTTP ${result.status}`)
+          }
+        } finally {
+          setScanning(false)
+        }
+      }
+
+      const act = async (path) => {
+        setBusy(true)
+        setError('')
+        setNote('')
+        try {
+          const result = await api(path, { method: 'POST', body: '{}' }, 30000)
+          if (!result.ok) {
+            setError(result.body?.error ?? `HTTP ${result.status}`)
+          } else if (typeof result.body?.message === 'string') {
+            setNote(result.body.message)
+          }
+          await refresh()
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const row = (label, hint, control) => h(Row, { label, hint, control })
+      const scan = state.scan
+      const endpoint = state.endpoint ?? {}
+      const running = endpoint.running === true
+      const managed = state.managed ?? {}
+      const phase = managed.phase ?? 'idle'
+      const managedAlive = managed.alive === true
+      const starting = phase === 'starting' && !running
+      const failed = phase === 'failed'
+      const enabled = value.llamaEnabled === true
+      const dot = state.loading
+        ? 'sl-dot-wait'
+        : running
+          ? 'sl-dot-on'
+          : starting
+            ? 'sl-dot-wait'
+            : 'sl-dot-off'
+      const phaseText = {
+        idle: '未托管进程',
+        starting: '正在启动（预热权重中）',
+        ready: '已就绪',
+        failed: '启动失败',
+      }[phase] ?? phase
+
+      return h(
+        'div',
+        { className: 'sl-card' },
+        h(
+          'div',
+          { className: 'sl-title' },
+          h('span', { className: `sl-dot ${dot}` }),
+          'llama-server 接入（可选）',
+          h(
+            'button',
+            {
+              className: 'sl-btn',
+              type: 'button',
+              onClick: () => {
+                void refresh()
+                void scanNow()
+              },
+              disabled: busy || scanning,
+              style: { marginLeft: 'auto' },
+            },
+            scanning ? '检测中…' : '刷新',
+          ),
+        ),
+        h(
+          'div',
+          { className: 'sl-desc' },
+          '开启后插件把请求改发到本机 llama-server 的 OpenAI 兼容端点，替代 STRATA 引擎；不启用时不会启动 llama-server，也不会占用显存。环境检测只检查文件是否存在，不启动进程、不加载模型。',
+        ),
+        row(
+          '启用 llama-server 接入',
+          '开启后请求改发到 llama-server；关闭时仍保留 STRATA 引擎接入。',
+          h(Checkbox, {
+            checked: enabled,
+            disabled: locked,
+            label: '启用 llama-server 接入',
+            onToggle: (next) => write('llamaEnabled', next),
+          }),
+        ),
+        row(
+          'llama-server.exe 路径',
+          '例如 D:\\AI\\llama\\llama-server.exe',
+          h(TextField, {
+            value: value.llamaServerPath ?? '',
+            disabled: locked,
+            width: 'full',
+            onCommit: (next) => write('llamaServerPath', next),
+          }),
+        ),
+        row(
+          '模型文件（GGUF）',
+          '例如 RPBizkit-Gemma4-v2-26B-A4B.Q4_K_M.gguf',
+          h(TextField, {
+            value: value.llamaModelPath ?? '',
+            disabled: locked,
+            width: 'full',
+            onCommit: (next) => write('llamaModelPath', next),
+          }),
+        ),
+        row(
+          'MTP / DFlash 草稿模型（可选）',
+          '留空表示不使用投机解码；填写后按下面的方式与上限启动。',
+          h(TextField, {
+            value: value.llamaDraftPath ?? '',
+            disabled: locked,
+            width: 'full',
+            onCommit: (next) => write('llamaDraftPath', next),
+          }),
+        ),
+        row(
+          '草稿解码方式',
+          'draft-mtp 对应 llama-server --spec-type draft-mtp；draft-dflash2 为 DFlash2。',
+          h(Select, {
+            value: typeof value.llamaDraftType === 'string' ? value.llamaDraftType : 'draft-mtp',
+            options: [
+              { value: 'draft-mtp', label: 'draft-mtp（MTP）' },
+              { value: 'draft-dflash2', label: 'draft-dflash2（DFlash2）' },
+              { value: 'none', label: 'none（关闭投机解码）' },
+            ],
+            disabled: locked,
+            label: '草稿解码方式',
+            onChange: (next) => write('llamaDraftType', next),
+          }),
+        ),
+        row(
+          '草稿最大 token 数',
+          '--spec-draft-n-max；0 表示不传。',
+          h(NumberField, {
+            value: value.llamaDraftMax ?? 4,
+            min: 0,
+            max: 16,
+            step: 1,
+            disabled: locked,
+            onCommit: (next) => write('llamaDraftMax', next),
+          }),
+        ),
+        row(
+          'llama-server 端口',
+          '只监听 127.0.0.1；默认 9931。',
+          h(NumberField, {
+            value: value.llamaPort ?? 9931,
+            min: 1,
+            max: 65535,
+            step: 1,
+            disabled: locked,
+            onCommit: (next) => write('llamaPort', next),
+          }),
+        ),
+        row(
+          '上下文大小（token）',
+          '--ctx-size；0 表示不传。默认 8192。',
+          h(NumberField, {
+            value: value.llamaContextSize ?? 8192,
+            min: 0,
+            max: 1048576,
+            step: 1024,
+            disabled: locked,
+            onCommit: (next) => write('llamaContextSize', next),
+          }),
+        ),
+        row(
+          '模型别名',
+          'OpenAI 端点 /v1/models 里显示的模型 id；留空取模型文件名。',
+          h(TextField, {
+            value: value.llamaAlias ?? '',
+            disabled: locked,
+            onCommit: (next) => write('llamaAlias', next),
+          }),
+        ),
+        row(
+          '追加参数',
+          '空格分隔，默认 --jinja -fa on；写路径含空格时用双引号。',
+          h(TextField, {
+            value: value.llamaExtraArgs ?? '',
+            disabled: locked,
+            width: 'full',
+            onCommit: (next) => write('llamaExtraArgs', next),
+          }),
+        ),
+        h(
+          'div',
+          { className: 'sl-env-download-bar' },
+          h(
+            'button',
+            {
+              className: 'sl-btn',
+              type: 'button',
+              disabled: scanning || busy,
+              onClick: () => void scanNow(),
+            },
+            scanning ? '检测中…' : '检测 llama-server 环境',
+          ),
+          h(
+            'button',
+            {
+              className: 'sl-btn sl-btn-primary',
+              type: 'button',
+              disabled: busy || starting || managedAlive || !enabled,
+              onClick: () => void act('/llama/start'),
+            },
+            starting ? '正在启动…' : running ? '已在运行' : managedAlive ? '已托管运行' : '启动 llama-server',
+          ),
+          h(
+            'button',
+            {
+              className: 'sl-btn sl-btn-danger',
+              type: 'button',
+              disabled: busy || !(managedAlive || starting),
+              onClick: () => void act('/llama/stop'),
+            },
+            '停止 llama-server',
+          ),
+        ),
+        enabled
+          ? null
+          : h('div', { className: 'sl-hint' }, '请先勾选「启用 llama-server 接入」再启动服务。'),
+        scan === undefined
+          ? null
+          : h(
+              'div',
+              { className: 'sl-env-section' },
+              h(
+                'div',
+                { className: 'sl-subtitle' },
+                scan.ok === true
+                  ? `环境检测通过（${scan.passedRequiredCount ?? 0}/${scan.requiredCount ?? 2} 项必装）`
+                  : `环境检测：缺少 ${scan.missingCount ?? 0} 项必装`,
+              ),
+              h(
+                'div',
+                { className: 'sl-env-list' },
+                (scan.items ?? []).map((item) =>
+                  h(
+                    'div',
+                    { key: item.key, className: 'sl-env-item' },
+                    h('span', { className: `sl-dot ${item.ok ? 'sl-dot-on' : 'sl-dot-off'}` }),
+                    h(
+                      'div',
+                      { className: 'sl-env-item-body' },
+                      h('div', { className: 'sl-label' }, `${item.label}${item.required ? '' : '（可选）'}`),
+                      item.detail === '' || item.detail === undefined
+                        ? null
+                        : h('div', { className: 'sl-hint' }, item.detail),
+                      item.path === '' || item.path === undefined
+                        ? null
+                        : h('div', { className: 'sl-mono sl-hint' }, item.path),
+                    ),
+                    h(
+                      'span',
+                      { className: item.ok ? 'sl-ok' : item.required ? 'sl-error' : 'sl-hint' },
+                      item.ok ? '通过' : item.required ? '缺失' : '未就绪',
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        h(
+          'div',
+          { className: 'sl-env-section' },
+          h(
+            'div',
+            { className: 'sl-subtitle' },
+            h('span', { className: `sl-dot ${dot}` }),
+            'llama-server 服务状态',
+            h('span', { className: 'sl-count' }, phaseText),
+          ),
+          h(
+            'div',
+            { className: 'sl-desc' },
+            running
+              ? `端点 ${state.baseUrl ?? ''} 已响应（${endpoint.latencyMs ?? '?'}ms）。模型：${(endpoint.models ?? []).join(', ') || '—'}`
+              : `端点 ${state.baseUrl ?? ''} 无响应。${starting ? '进程已拉起，正在等端口。' : ''}`,
+          ),
+          h(
+            'div',
+            { className: 'sl-mono' },
+            managedAlive ? `pid ${managed.pid ?? '?'}　已运行 ${Math.round((managed.uptimeMs ?? 0) / 1000)}s` : '当前没有由本插件托管的 llama-server 进程。',
+          ),
+          failed && managed.lastError
+            ? h('div', { className: 'sl-error' }, `上次启动失败：${managed.lastError}`)
+            : null,
+          (managed.tail ?? []).length === 0
+            ? null
+            : h('div', { className: 'sl-log sl-mono' }, (managed.tail ?? []).slice(-24).join('\n')),
+        ),
+        note === '' ? null : h('div', { className: 'sl-ok' }, note),
+        error === '' ? null : h('div', { className: 'sl-error' }, error),
+      )
+    }
+
     function SettingsPage({ form }) {
       const snapshot = useFormSnapshot(form)
       const value = snapshot.value ?? {}
@@ -540,6 +894,7 @@ window.__ModuleLoader__.load({
         { className: 'sl-page' },
         statusBanner,
         h(EnvCheckPanel, { form, onModelsChanged }),
+        h(LlamaPanel, { form }),
         h(StatusCard),
 
         h(
@@ -568,7 +923,7 @@ window.__ModuleLoader__.load({
           },
           switchRow('manageEngine', '允许托管引擎', '关掉后本插件只做纯客户端。'),
           switchRow('autoStart', '加载时自动启动', '探测不到端点就自己拉起来（冷启动要占内存与显存）。'),
-          textRow('strataRoot', '安装根目录', '含 _control0177 与 configs 的那个目录。', 'wide'),
+          textRow('strataRoot', '安装根目录', '含 _control* 控制端目录与 configs 的那个目录。', 'wide'),
           textRow('configFile', '配置文件', '留空表示在 <安装根>/configs 下自动挑一个。', 'wide'),
           numberRow('port', '端口', '启动时传给引擎的 --port。', 1, 65535, 1),
           textRow('host', '监听地址', '127.0.0.1 仅本机；0.0.0.0 允许局域网访问（务必配 api 密钥）。'),
