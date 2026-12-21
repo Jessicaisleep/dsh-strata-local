@@ -372,7 +372,13 @@ window.__ModuleLoader__.load({
         failed: '启动失败',
       }[phase] ?? phase
 
-      const startLabel = starting ? '正在启动…' : externalOnly ? '已在运行（外部实例）' : running ? '已在运行' : '启动引擎'
+      const startLabel = starting
+        ? '正在启动…'
+        : externalOnly
+          ? '已在运行（外部实例）'
+          : running
+            ? '已在运行'
+            : '启动 STRATA 引擎'
       const canStart = !busy && !starting && !managedAlive
       const canStop = !busy && (managedAlive || starting)
 
@@ -383,7 +389,7 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'sl-title' },
           h('span', { className: `sl-dot ${dot}` }),
-          '引擎状态',
+          'STRATA 引擎状态',
           h(
             'button',
             {
@@ -434,7 +440,7 @@ window.__ModuleLoader__.load({
               disabled: !canStop,
               onClick: () => void act('/stop'),
             },
-            '停止引擎',
+            '停止 STRATA 引擎',
           ),
         ),
         note === '' ? null : h('div', { className: 'sl-ok' }, note),
