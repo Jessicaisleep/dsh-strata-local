@@ -51,6 +51,19 @@ window.__ModuleLoader__.load({
      */
     const CSS = `
 .sl-page{display:flex;flex-direction:column;gap:18px;padding:4px 0 24px}
+.sm-library{container-type:inline-size;overflow-wrap:anywhere;color:var(--dsw-alias-label-primary)}
+.sm-heading,.sm-model,.sm-actions,.sm-storage,.sm-dialog>header,.sm-dialog>footer{display:flex;align-items:center;gap:12px}
+.sm-heading{margin-bottom:12px;flex-wrap:wrap;font-size:15px}.sm-heading small,.sm-library small{color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:400}
+.sm-models{border:1px solid var(--dsw-alias-border-l2);border-radius:15px;overflow:hidden;background:var(--dsw-alias-bg-layer-2)}
+.sm-model{padding:17px 16px;flex-wrap:wrap;gap:12px}.sm-model+.sm-model{border-top:1px solid var(--dsw-alias-border-l2)}.sm-model:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.sm-mark{width:40px;height:40px;display:grid;place-items:center;flex:none;color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l2);border-radius:12px;font-weight:700}
+.sm-summary{flex:1;min-width:150px;line-height:1.65;font-size:15px}.sm-summary code{font-size:11px;color:var(--dsw-alias-label-secondary);margin-inline-start:9px;white-space:normal}.sm-summary small{display:block}
+.sm-actions{gap:5px;flex-wrap:wrap}.sm-action{display:inline-flex;align-items:center;justify-content:center;gap:7px;color:inherit;background:transparent;cursor:pointer;min-height:36px;border:0;border-radius:9px;font:inherit;font-size:13px;padding:7px 11px}.sm-action:disabled{opacity:.48;cursor:not-allowed}.sm-action:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover)}
+.sm-storage{margin:16px 4px;font-size:13px;line-height:1.7}.sm-storage small{display:block}.sm-details{border-top:1px solid var(--dsw-alias-border-l2);padding-top:12px}.sm-details>summary{cursor:pointer;font-size:14px;padding:6px 0}.sm-details[open]>summary{margin-bottom:10px}
+.sm-dialog{width:min(740px,94vw);max-width:94vw;max-height:90dvh;box-sizing:border-box;padding:0;margin:auto;border-radius:20px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border:1px solid var(--dsw-alias-border-l2);font:inherit;overflow:hidden}.sm-dialog[open]{display:flex;flex-direction:column}.sm-dialog::backdrop{background:rgba(15,22,38,.31);backdrop-filter:blur(3px)}
+.sm-dialog>header,.sm-dialog>footer{padding:16px 22px;flex:none;flex-wrap:wrap}.sm-dialog>header{border-bottom:1px solid var(--dsw-alias-border-l2);font-size:17px;font-weight:600}.sm-dialog>footer{border-top:1px solid var(--dsw-alias-border-l2);justify-content:flex-end}.sm-content{overflow:auto;overscroll-behavior:contain;padding:20px 22px;min-height:0;overflow-wrap:anywhere}
+@container (max-width:560px){.sm-actions{width:100%;justify-content:flex-end}.sm-model{padding:12px;gap:8px}.sm-summary{font-size:14px}.sm-summary code{display:block;margin:0}.sm-action{padding:6px 8px}}
+@media(max-width:560px){.sm-content,.sm-dialog>header,.sm-dialog>footer{padding:12px}.sm-dialog{border-radius:14px}.sl-page .sl-row{flex-wrap:wrap;gap:8px}.sl-page .sl-control,.sl-page input{max-width:100%}}
 .sl-card{border:1px solid var(--dsw-alias-border-l2);border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:8px}
 .sl-head{display:flex;align-items:center;gap:10px;cursor:pointer;user-select:none}
 .sl-title{font-size:14px;font-weight:600;line-height:22px;display:flex;align-items:center;gap:8px;flex:1}
@@ -303,6 +316,387 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Native Strata instances are separate from the plugin's launch profiles. */
+    function glyph(name, size=17) {
+      const paths = {
+        settings:'M3 7h5m4 0h9M3 17h10m4 0h4M8 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0m5 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+        bench:'M4 20v-6m5 6V8m5 12V4m5 16V10', load:'M6 4l13 8-13 8Z', unload:'M5 5h14v14H5z',
+        switch:'M3 7h17l-4-4M21 17H4l4 4', storage:'M5 5h14l3 10v4H2v-4zM2 14h20M6 17h3',
+        close:'M6 6l12 12M6 18L18 6',refresh:'M20 10a8 8 0 1 0-2 8M20 4v6h-6',
+        meta:'M12 12C8 5 6 4 4 7S1 18 5 18C10 18 14 2 18 6S24 18 19 18Q16 18 12 12',
+        qwen:'M2 13l5-9h5l-5 9zm7 2 5-9h5l3 5h-5l-5 9zm-6 0h4l3 5H6z',
+      }
+      return h('svg',{width:size,height:size,viewBox:'0 0 24 24',fill:name==='qwen'?'currentColor':'none',stroke:'currentColor',strokeWidth:name==='meta'?2.6:1.7,strokeLinecap:'round',strokeLinejoin:'round','aria-hidden':true},h('path',{d:paths[name]}))
+    }
+    function ModelDialog({title,onClose,footer,children}) {
+      const ref=React.useRef(null), uid=React.useId()
+      React.useEffect(()=>{const el=ref.current;el.showModal();return ()=>el.close()},[])
+      return h('dialog',{ref,className:'sm-dialog','aria-labelledby':uid,onCancel:e=>{e.preventDefault();onClose?.()},onKeyDown:e=>e.stopPropagation()},
+        h('header',null,h('div',{id:uid,style:{flex:1,minWidth:0,overflowWrap:'anywhere'}},title),h('button',{type:'button',className:'sm-action','aria-label':'关闭',disabled:!onClose,onClick:onClose},glyph('close',21))),
+        h('div',{className:'sm-content'},children),footer&&h('footer',null,footer))
+    }
+    function ModelSettings({model, close, load, refresh, hardware}) {
+      const [data, setData] = React.useState(null)
+      const [draft, setDraft] = React.useState({})
+      const [busy, setBusy] = React.useState('read')
+      const [error, setError] = React.useState('')
+      const [notice, setNotice] = React.useState('')
+      const [tab, setTab] = React.useState('basic')
+      const [query, setQuery] = React.useState('')
+      const [confirm, setConfirm] = React.useState('')
+      const seq = React.useRef(0)
+      const fields = data?.fields || []
+      const hw = data?.hardware
+      const gb = n => Number.isFinite(n) ? `${n} GB` : ''
+      if (hw) hardware = {gpu:hw.gpu || hardware?.gpu,ram:gb(hw.ramGB) || hardware?.ram,vram:gb(hw.vramGB) || hardware?.vram,freeRam:gb(hw.availableGB) || hardware?.freeRam}
+      const value = f => Object.prototype.hasOwnProperty.call(draft, f.key) ? draft[f.key] : (f.value ?? null)
+      const changed = fields.filter(f => value(f) !== (f.value ?? null))
+      const changes = Object.fromEntries(changed.map(f => [f.key, value(f)]))
+      const dirty = changed.length > 0
+      const invalid = changed.find(f => {
+        const n = value(f)
+        return (f.required && n == null) || (f.type === 'number' && n !== null && (!Number.isFinite(n) || (f.min != null && n < f.min) || (f.max != null && n > f.max) || (f.step > 0 && Math.abs((n - (f.min ?? 0)) / f.step - Math.round((n - (f.min ?? 0)) / f.step)) > 1e-7)))
+      })
+      async function startLoad() {
+        setBusy('load'); setError('')
+        try { await load() } catch (e) { setError(e.message || '加载失败') }
+        finally { setBusy('') }
+      }
+      async function request(action, thenLoad = false) {
+        const ticket = ++seq.current
+        setError(''); setNotice(''); setConfirm(''); setBusy(action)
+        try {
+          const payload = {id:model.id, action, ...(action === 'save' ? {expected:data.revision, changes} : {})}
+          const {ok, body} = await api('/manager/settings', {method:'POST', body:JSON.stringify(payload)}, 30000)
+          if (ticket !== seq.current) return
+          if (!ok) throw new Error(body?.error || body?.message || '无法访问 Strata 设置')
+          if (body?.id !== model.id || !Array.isArray(body.fields) || !body.revision) throw new Error('未收到对应模型的设置，请重新读取。')
+          setData(body); setDraft({})
+          setNotice(body.message || (action === 'save' ? '已保存设置。' : ''))
+          if (action === 'save') {
+            await refresh()
+            if (thenLoad && ticket === seq.current) await startLoad()
+          }
+        } catch (e) { if (ticket === seq.current) setError(e.message || '操作失败') }
+        finally { if (ticket === seq.current) setBusy('') }
+      }
+      React.useEffect(() => {
+        setData(null); setDraft({}); setTab('basic'); setQuery(''); request('read')
+        return () => { seq.current++ }
+      }, [model.id])
+      function change(key, next) {
+        setDraft(prev => ({...prev, [key]:next})); setNotice(''); setConfirm('')
+      }
+      function button(label, click, disabled = false, primary = false, extra = {}) {
+        return h('button', {type:'button', className:'sl-btn' + (primary ? ' sl-btn-primary' : ''), onClick:click, disabled:!!busy || !!disabled, ...extra}, label)
+      }
+      function leave(intent) {
+        if (busy && busy !== 'read') return
+        if (dirty) return setConfirm(intent)
+        if (intent === 'close') close(); else request('read')
+      }
+      const expert = tab !== 'basic'
+      const basic = fields.filter(f => f.basic)
+      const labels = {run:'运行设置',engine:'引擎设置',json:'JSON 预览'}
+      const visible = expert ? fields.filter(f => f.section === tab && [f.label, f.key, f.group, f.description].join(' ').toLowerCase().includes(query.trim().toLowerCase())) : basic
+      function control(f) {
+        const current = value(f)
+        const fallback = f.options?.find(o => o.value === f.default)?.label ?? (typeof f.default === 'boolean' ? (f.default ? '开启' : '关闭') : f.default)
+        const hint = fallback == null || fallback === '' ? '默认' : `默认（${fallback}）`
+        const props = {'aria-label':f.label || f.key, disabled:!!busy}
+        if (f.type === 'select' || f.type === 'boolean') {
+          const list = (f.options?.length ? f.options : f.type === 'boolean' ? [{label:'开启',value:true},{label:'关闭',value:false}] : []).filter(o => o.value != null)
+          if (current != null && !list.some(o => o.value === current)) list.push({label:`当前：${current}`,value:current})
+          return h('select',{...props, value:String(list.findIndex(o => o.value === current)), onChange:e => change(f.key, list[Number(e.target.value)]?.value ?? null)},
+            !f.required && h('option',{value:'-1'},hint), list.map((o,i) => h('option',{key:i,value:String(i)},o.label || String(o.value))))
+        }
+        const number = f.type === 'number'
+        return h('input',{...props,type:number ? 'number' : 'text', min:f.min,max:f.max,step:number ? f.step || 'any' : undefined, placeholder:hint, value:current ?? '',
+          onChange:e => change(f.key, e.target.value === '' ? null : number ? e.target.valueAsNumber : e.target.value)})
+      }
+      function field(f) {
+        return h('label',{key:f.key,className:'sms-field'},
+          h('span',null, h('strong',null,f.label || f.key), changed.includes(f) && ' · 未保存',
+            f.description && h('small',null,f.description),expert && h('small',null,f.key),
+            f.type === 'number' && (f.min != null || f.max != null) && h('small',null,`范围：${f.min ?? '不限'} 至 ${f.max ?? '不限'}${f.step ? '，步长 ' + f.step : ''}`)), control(f))
+      }
+      const footer = h('div',{className:'sms-footer'},
+        error && h('div',{role:'alert',className:'sl-warn'},error),
+        invalid && h('div',{role:'alert',className:'sl-warn'},`请检查「${invalid.label || invalid.key}」的范围和步长。`),
+        h('div',{role:'status'},busy ? (busy === 'load' ? '正在加载模型…' : busy === 'save' ? '正在保存…' : '正在读取模型设置…') : dirty ? `已修改 ${changed.length} 项（含其他选项卡）` : notice),
+        confirm ? h('div',{className:'sms-actions'},'放弃本次未保存的修改？',button('继续编辑',()=>setConfirm('')),button(confirm === 'close' ? '放弃并关闭' : '放弃并重新读取',()=>confirm === 'close' ? close() : request('read'))) :
+        h('div',{className:'sms-actions'},
+          error && button('重新读取',()=>leave('read')),
+          data && button('恢复已保存内容',()=>{ setDraft({}); setNotice('') },!dirty),
+          data && button('保存设置',()=>request('save'),!dirty || invalid,model.running || !!model.disabled),
+          data && !model.running && button(dirty ? '保存并加载' : '加载',()=>dirty ? request('save',true) : startLoad(),invalid || model.disabled,true,{title:model.disabled || undefined})))
+      return h(ModelDialog,{title:model.title || model.name || model.id,onClose:()=>leave('close'),footer},
+        h('style',null,`
+.sms-panel,.sms-footer{display:grid;gap:12px;width:100%;min-width:0;overflow-wrap:anywhere;font-size:14px;line-height:1.55;container-type:inline-size}
+.sms-footer{font-size:13px;gap:6px}.sms-actions,.sms-line{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}.sms-line{justify-content:space-between}
+.sms-panel small{display:block;color:var(--dsw-alias-label-secondary);font-size:13px;margin-top:4px}.sms-panel h4{margin:10px 0 0;font-size:15px}
+.sms-panel input,.sms-panel select,.sms-panel textarea,.sms-version{box-sizing:border-box;min-width:0;width:100%;padding:10px;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-2);color:inherit;font:inherit}.sms-panel textarea{font:13px/1.6 monospace;resize:vertical}
+.sms-tabs,.sms-basic{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}.sms-tabs{padding:5px;border-radius:12px;background:var(--dsw-alias-bg-layer-3);grid-template-columns:repeat(3,1fr);gap:4px}.sms-tabs button{padding:8px 4px}.sms-tabs button[aria-pressed=false]{background:transparent;border-color:transparent}.sms-tabs button[aria-pressed=true]{font-weight:650;box-shadow:0 1px 4px #0001}
+.sms-field{display:grid;gap:10px;align-items:center;padding:12px 0;border-top:1px solid var(--dsw-alias-border-l2);grid-template-columns:minmax(0,1fr) 36%}.sms-basic .sms-field{grid-template-columns:minmax(0,1fr);align-content:space-between;border:0;padding:0}.sms-basic select{align-self:end}.sms-hardware{margin-top:12px;border-top:1px solid var(--dsw-alias-border-l2);padding-top:8px}
+@container (max-width:480px){.sms-field{grid-template-columns:minmax(0,1fr)}.sms-tabs{grid-template-columns:1fr}}
+`),
+        h('div',{className:'sms-panel'},
+          h('div',{className:'sms-line'},h('strong',null,model.running ? '运行中 · 更改后可能需要重新加载' : '版本'),button(expert ? '关闭专家模式' : '专家模式',()=>{setTab(expert ? 'basic' : 'run');setQuery('')},!data)),
+          h('div',{className:'sms-version'},[model.quant || model.id,model.context,model.disk].filter(Boolean).join(' · '),model.detail && h('small',null,model.detail)),
+          model.disabled && h('div',{className:'sl-warn'},model.disabled),
+          data && (expert ? h(React.Fragment,null,
+            h('div',{className:'sms-tabs'},Object.entries(labels).map(([key,name])=>button(name,()=>{setTab(key);setQuery('')},false,false,{key,'aria-pressed':tab===key}))),
+            tab === 'json' ? h('textarea',{readOnly:true,rows:15,'aria-label':'当前参数 JSON（只读，null 表示默认）',value:JSON.stringify(Object.fromEntries(fields.map(f=>[f.key,value(f)])),null,2)}) :
+            h(React.Fragment,null,h('input',{type:'search',value:query,'aria-label':'搜索参数',placeholder:'搜索参数、说明或字段名…',onChange:e=>setQuery(e.target.value)}),
+              !visible.length && h('small',null,query ? '未找到匹配参数。' : '此模型未提供此类设置。'),
+              [...new Set(visible.map(f=>f.group || labels[tab]))].map(group=>h('section',{key:group},h('h4',null,group),visible.filter(f=>(f.group || labels[tab])===group).map(field))))) :
+            h(React.Fragment,null,h('div',{className:'sms-basic'},basic.length ? basic.map(field) : '此模型未提供普通参数，请查看专家模式。'),
+              hardware && h('div',{className:'sms-hardware'},h('h4',null,'这台电脑'),h('small',null,[hardware.gpu,hardware.vram && `${hardware.vram} 显存`,hardware.ram && `${hardware.ram} 内存`].filter(Boolean).join(' · ')),hardware.freeRam && h('p',null,'当前可用内存：',h('strong',null,hardware.freeRam)))))))
+    }
+    function ModelBenchmark({model,close,hardware={},load,refresh}) {
+      const tests=[['conv','对话记录','技术问答 · 最多 1,200 tok'],['struct','结构化 JSON','200 条 JSON 对象 · 最多 2,048 tok'],['prose','散文','长篇散文 · 最多 1,200 tok'],['prefill','预填充','读取约 16K 提示词 · 按上下文调整']]
+      const key='dsh:strata:bench:v2:'+model.id
+      const [history,save]=React.useState(()=>{try{const a=JSON.parse(localStorage.getItem(key));return Array.isArray(a)?a.filter(r=>r?.rows).slice(0,10):[]}catch{return []}})
+      const [report,show]=React.useState(null), [job,setJob]=React.useState(null), [busy,lock]=React.useState(true), [error,warn]=React.useState('')
+      const alive=React.useRef(true)
+      const running=job?.state==='running'
+      async function call(action,jobId){
+        const {ok,body}=await api('/manager/benchmark',{method:'POST',body:JSON.stringify({action,id:model.id,jobId})},30000)
+        if(!ok||!body?.state) throw new Error(body?.error?.message||body?.error||body?.message||'未取得基准测试状态')
+        return body
+      }
+      function accept(value,initial=false){
+        setJob(value)
+        if(value.state==='done'&&value.result?.rows){
+          const r=value.result
+          const next=[r,...history.filter(x=>x.at!==r.at)].slice(0,10)
+          save(next)
+          try{localStorage.setItem(key,JSON.stringify(next))}catch{warn('浏览器无法保存记录，请及时导出卡片。')}
+          if(!initial) show(r)
+        } else if(!initial&&value.state==='error') warn(value.error||'测试失败')
+        if(!initial&&value.state!=='running') refresh?.()
+      }
+      React.useEffect(()=>{
+        alive.current=true
+        let live=true
+        call('report').then(v=>{if(live)accept(v,true)}).catch(e=>{if(live)warn(e.message)}).finally(()=>{if(live)lock(false)})
+        return ()=>{live=false;alive.current=false}
+      },[])
+      React.useEffect(()=>{
+        if(!running||busy) return
+        let live=true
+        const timer=setTimeout(()=>call('status',job.jobId).then(v=>{if(live){warn('');accept(v)}}).catch(e=>{if(live)warn(e.message+' · 请重新打开查看任务。')}),1300)
+        return ()=>{live=false;clearTimeout(timer)}
+      },[job,busy])
+      async function act(){
+        lock(true);warn('');show(null)
+        try{
+          if(!running&&!model.running&&!(await load())) return
+          if(alive.current) accept(await call(running?'cancel':'start',job?.jobId))
+        }catch(e){warn(e.message)}finally{lock(false)}
+      }
+      const speed=r=>r?.tps>0?`${r.est?'≈ ':''}${r.tps} tok/s`:r?.state==='running'?`${r.pct||0}%`:r?.state==='skipped'||report?'未测得':'—'
+      const stamp=r=>new Date(r.at).toLocaleString()
+      function exportCard(){
+        const c=document.createElement('canvas');c.width=1080;c.height=790
+        const ctx=c.getContext('2d');ctx.fillStyle='#152234';ctx.fillRect(0,0,c.width,c.height)
+        function text(s,x,y,px,color='#f4f7ff'){ctx.font=`600 ${px}px system-ui`;ctx.fillStyle=color;ctx.fillText(s,x,y,950)}
+        text('STRATA   /   DSH     ·     BENCHMARK',60,80,26,'#76d8c5')
+        text(report.model||model.name,60,157,50)
+        text([report.quant,report.context&&`${report.context} ctx`,report.gpu,report.build].filter(Boolean).join('  ·  '),60,216,25)
+        tests.forEach(([id,name],i)=>{text(`0${i+1}    ${name}`,60,320+95*i,33);text(speed(report.rows[id]),610,320+95*i,36,'#76d8c5')})
+        text(stamp(report)+'   ·   ≈ 表示估算值',60,726,24,'#b3c4d3')
+        const a=document.createElement('a');a.download='Strata-Benchmark.png';a.href=c.toDataURL('image/png');a.click()
+      }
+      function btn(label,onClick,disabled=false,primary=false){return h('button',{type:'button',className:'sl-btn'+(primary?' sl-btn-primary':''),onClick,disabled},label)}
+      const footer=h(React.Fragment,null,report?btn('返回',()=>show(null)):btn('查看上次结果',()=>show(history[0]),running||busy||!history.length),h('span',{style:{flex:1}}),btn(running?'后台运行':'关闭',close,busy),report?btn('导出分享卡片',exportCard,false,true):btn(busy?'请稍候…':running?'停止测试':model.running?'开始测试':'加载并测试',act,busy||(!running&&!!model.disabled),true))
+      const chips=report?[report.quant,report.context&&`${report.context} ctx`,report.gpu,report.memory,report.ram]:[model.quant,model.context,hardware?.gpu,hardware?.vram,hardware?.ram]
+      return h(ModelDialog,{title:'基准测试',onClose:busy?null:close,footer},
+        h('style',null,`.sm-bench{display:grid;gap:18px;font-size:14px;line-height:1.65}.sm-bench section{border:1px solid var(--dsw-alias-border-l2);border-radius:14px;padding:16px}.sm-bench small{display:block;color:var(--dsw-alias-label-secondary);font-size:13px}.sm-bench aside{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:12px}.sm-bench strong{font-size:18px}.sm-bench em{font-style:normal;font-size:12px;background:var(--dsw-alias-bg-layer-3);border-radius:7px;padding:4px 8px}.sm-bench select{background:var(--dsw-alias-bg-layer-2);color:inherit;max-width:100%}.sm-bench progress{width:100%}`),
+        h('div',{className:'sm-bench'},
+          h('section',null,h('strong',null,model.title||model.name),'　',h('em',null,report?'历史结果':running?'测试中':model.running?'已加载':'未加载'),h('div',{style:{display:'flex',gap:6,flexWrap:'wrap',marginTop:10}},chips.filter(Boolean).map((v,i)=>h('em',{key:i},String(v))))),
+          report?h('label',null,'最近 10 次 · 本浏览器　',h('select',{value:history.indexOf(report),onChange:e=>show(history[Number(e.target.value)])},history.map((r,i)=>h('option',{key:i,value:i},stamp(r))))):h('b',null,'① 加载模型　 →　 ② 运行 4 项测试　 →　 ③ 生成分享卡片'),
+          running&&h('div',{'aria-live':'polite'},`测试进度 ${job.progress?.percent||0}%`,h('progress',{max:100,value:job.progress?.percent||0})),
+          h('aside',null,tests.map(([id,name,desc],i)=>{
+            const row=report?report.rows[id]:job?.progress?.stages?.find(s=>s.id===id)
+            return h('section',{key:id},h('small',null,`0${i+1}　${i===3?'预填充':'解码'}`),h('strong',null,name),h('small',null,desc),(report||running)&&h('b',null,speed(row),row?.n?` · ${row.n} tok`:''))
+          })),
+          h('small',null,report?'≈ 表示估算值。结果来自 Strata 测试，分享卡片由 DSH 生成。':'各项按顺序运行，关闭思考。测试期间请勿切换模型或发送其他请求。'),
+          error&&h('div',{role:'alert'},error)))
+    }
+    function ManagerPanel() {
+      const [dialog,open]=React.useState(null)
+      const [inventory,updateInventory]=React.useState({})
+      const generation=React.useRef(0)
+      const details=React.useCallback(async()=>{
+        const n=++generation.current
+        const result=await api('/manager/inventory',{cache:'no-store'},20000).catch(()=>null)
+        if(n===generation.current) updateInventory(result?.ok ? result.body : {})
+      },[])
+      const [snapshot, setSnapshot] = React.useState(null)
+      const [problem, setProblem] = React.useState('')
+      const [notice, setNotice] = React.useState(null)
+      const [pending, setPending] = React.useState('')
+      const [review, setReview] = React.useState(null)
+      const lock = React.useRef(null)
+
+      // Serialise reads and writes. A background read can be superseded by a click;
+      // its late response must never overwrite the post-action model state.
+      const refresh = React.useCallback(async (manual = false) => {
+        if (lock.current && (!manual || lock.current.write)) return
+        const token = { read: true }
+        lock.current = token
+        if (manual) {
+          setPending('正在刷新模型列表…')
+          setNotice(null)
+          setReview(null)
+        }
+        try {
+          const { ok, body, status } = await api('/manager/list', { method: 'GET', cache: 'no-store' }, 30000)
+          if (lock.current !== token) return
+          if (!ok) throw new Error(body?.error || `HTTP ${status}`)
+          if (!Array.isArray(body?.models) || typeof body.revision !== 'string') {
+            throw new Error('未收到有效的 Strata 模型列表。')
+          }
+          setSnapshot({ ...body, checkedAt: new Date().toLocaleTimeString() })
+          return body
+          if (!body.busy && body.message) setNotice(old => old?.error ? old : null)
+          setProblem('')
+          setReview(old => old && !body.busy && old.expected === body.revision ? old : null)
+        } catch (error) {
+          if (lock.current !== token) return
+          setProblem(error.message || String(error))
+          setReview(null)
+          setSnapshot(null)
+        } finally {
+          if (lock.current === token) {
+            lock.current = null
+            setPending('')
+          }
+        }
+      }, [])
+
+      React.useEffect(() => {
+        void refresh()
+        return () => { lock.current = null }
+      }, [refresh])
+      React.useEffect(() => {
+        const update = () => { if (!document.hidden) void refresh() }
+        const timer = setInterval(update, snapshot?.busy ? 2000 : 5000)
+        window.addEventListener('focus', update)
+        document.addEventListener('visibilitychange', update)
+        return () => {
+          clearInterval(timer)
+          document.removeEventListener('visibilitychange', update)
+          window.removeEventListener('focus', update)
+        }
+      }, [refresh, snapshot?.busy])
+
+      const labels = { load: '加载', unload: '卸载', switch: '切换' }
+      React.useEffect(()=>{
+        void details()
+        const timer=setInterval(()=>{if(!document.hidden)void details()},30000)
+        return ()=>{clearInterval(timer);generation.current++}
+      },[details,snapshot?.revision])
+      const models = (snapshot?.models || []).map(m=>({...inventory.models?.find(row=>row.id===m.id),...m}))
+      const active = models.filter(m => m.running)
+      const busy = Boolean(pending || snapshot?.busy)
+      async function act(request, model) {
+        if (busy || model.disabled || request.expected !== snapshot?.revision || lock.current?.write) return
+        const token = { write: true }
+        lock.current = token
+        setReview(null)
+        setNotice(null)
+        setPending(`正在${labels[request.action]} ${model.name}…`)
+        try {
+          const { ok, body, status } = await api('/manager/act', {
+            method: 'POST', body: JSON.stringify(request),
+          }, 360000)
+          if (lock.current !== token) return
+          if (!ok) throw new Error(body?.error || `HTTP ${status}`)
+          if (!body?.message) throw new Error('没有收到操作结果，请核对当前运行状态。')
+          setNotice({ text: body.message })
+        } catch (error) {
+          if (lock.current === token) setNotice({ error: true, text: error.message || String(error) })
+        } finally {
+          if (lock.current === token) {
+            lock.current = null
+            setPending('正在核对运行状态…')
+            await refresh()
+          }
+        }
+      }
+
+      const selected=models.find(m=>m.id===dialog?.id)
+      const close=()=>open(null)
+      async function loadSelected() {
+        const id=dialog.id
+        const before=await refresh(true)
+        const target=before?.models.find(m=>m.id===id)
+        if(!target || before.busy) throw Error('列表变化或正在执行任务，请稍后重试。')
+        if(target.running) return true
+        if(target.disabled) throw Error(target.disabled)
+        const other=before.models.find(m=>m.running)
+        if(other&&!window.confirm(`切换前会卸载 ${other.name}，可能中断当前回复。继续吗？`)) return false
+        const result=await api('/manager/act',{method:'POST',body:JSON.stringify({id,expected:before.revision,action:other?'switch':'load'})},360000)
+        if(!result.ok) throw Error(result.body?.error||'加载请求未成功')
+        const until=Date.now()+360000
+        while(Date.now()<until){
+          await new Promise(resolve=>setTimeout(resolve,1800))
+          const now=await refresh(true)
+          if(!now) throw Error('未能确认加载状态，请返回列表刷新。')
+          if(now.models.some(m=>m.id===id&&m.running)&&!now.busy)return true
+          if(!now.busy && /失败|未完成|错误/.test(now.message))throw Error(now.message)
+          if(!now.models.some(m=>m.id===id))throw Error('模型已从本地列表移除。')
+        }
+        throw Error('加载等待超时，请检查本地运行状态。')
+      }
+      function modelRow(model) {
+        const action = model.running ? 'unload' : active.length ? 'switch' : 'load'
+        const request = { id: model.id, action, expected: snapshot.revision }
+        const confirming = review?.id === model.id && review.action === action
+        const target = model.title || model.name || model.id
+        const label = labels[action]
+        const button=(icon,text,fn,disabled=false)=>h('button',{type:'button',className:'sm-action',title:`${target} · ${text}`,'aria-label':`${text} ${target}`,disabled,onClick:fn},glyph(icon),icon!=='settings'&&text)
+        const show=kind=>{setReview(null);open({id:model.id,kind});void details()}
+        return h('div',{key:model.id,className:'sm-model'},
+          h('div',{className:'sm-mark','aria-hidden':true},['meta','qwen'].includes(model.brand)?glyph(model.brand,27):target.slice(0,2).toUpperCase()),
+          h('div',{className:'sm-summary',title:model.id},h('strong',null,target),model.quant&&h('code',null,model.quant),
+            h('small',null,model.running&&h('b',{className:'sl-ok'},'● 运行中 · '),[model.context?`${model.context} 上下文`:model.detail,model.disk&&`占用磁盘空间 ${model.disk}`].filter(Boolean).join(' · ')),
+            model.disabled&&h('small',{className:'sl-warn'},model.disabled)),
+          h('div',{className:'sm-actions'},button('settings','设置',()=>show('settings'),busy),button('bench','基准测试',()=>show('bench')),button(action,label,()=>action==='load'?void act(request,model):setReview(request),busy||!!model.disabled||confirming)),
+          confirming && h('div', { className: 'sl-banner', role: 'group', 'aria-label': `确认${label}`,
+            onKeyDown: e => { if (e.key === 'Escape') setReview(null) } },
+            h('div', { role: 'alert' }, action === 'unload'
+              ? `卸载 ${target} 可能中断正在生成的回复，不会删除模型文件。`
+              : `切换到 ${target} 会卸载当前模型（${active.map(m => m.name || m.id).join('、')}），可能中断正在生成的回复。`),
+            h('div', { className: 'sl-control', style: { marginTop: 6, flexWrap: 'wrap' } },
+              h('button', { type: 'button', className: 'sl-btn', autoFocus: true, onClick: () => setReview(null) }, '取消'),
+              h('button', { type: 'button', className: 'sl-btn sl-btn-danger', disabled: busy,
+                onClick: () => void act(review, model) }, `确认${label}`),
+            ),
+          ),
+        )
+      }
+
+      const progress = pending || (snapshot?.busy ? 'Strata 正在处理模型任务…' : !snapshot && !problem ? '正在读取本地模型…' : '')
+      const disk=inventory.storage
+      return h('section', { className: 'sm-library', 'aria-label': '本地模型管理' },
+        h('div',{className:'sm-heading'},h('strong',null,'已下载'),snapshot&&h('small',null,models.length),
+          h('small',{style:{marginLeft:'auto'},title:snapshot?.checkedAt},snapshot&&!busy&&(active.length?`${active.length} 运行中`:models.some(m=>!m.disabled)?'可加载':'')),
+          h('button',{type:'button',className:'sm-action',disabled:!!pending,title:'刷新本地模型','aria-label':'刷新本地模型',onClick:()=>{void refresh(true);void details()}},glyph('refresh'))),
+        models.length>0&&h('div',{className:'sm-models'},...active.map(modelRow),...models.filter(m=>!m.running).map(modelRow)),
+        disk?.path&&h('div',{className:'sm-storage'},glyph('storage',20),h('div',null,['模型文件',disk.used&&`占用磁盘空间 ${disk.used}`,disk.free&&`可用 ${disk.free}`].filter(Boolean).join(' · '),h('small',null,disk.path))),
+        progress && h('progress', { 'aria-label': progress, style: { width: '100%', height: 5 } }),
+        h('div', { role: 'status', className: snapshot?.error ? 'sl-error' : 'sl-note' }, [progress, snapshot?.message].filter(Boolean).join(' ')),
+        notice && h('div', { className: notice.error ? 'sl-error' : 'sl-note', role: notice.error ? 'alert' : 'status' }, notice.text),
+        problem && h('div', { role: 'alert', className: 'sl-banner sl-banner-error' }, `无法读取本地模型：${problem}`),
+        snapshot && !models.length && !busy && h('div', { className: 'sl-note' }, '没有找到本地模型。请在 Strata 中检查模型目录，再点击刷新。'),
+        selected&&h(dialog.kind==='settings'?ModelSettings:ModelBenchmark,{key:dialog.id,model:selected,hardware:inventory.hardware||{},close,load:loadSelected,refresh:()=>{void details();return refresh(true)}}),
+        dialog&&!selected&&h(ModelDialog,{title:'模型不可用',onClose:close},problem||'列表已变化，请关闭窗口重新选择模型。'),
+      )
+    }
+
     function StatusCard() {
       const [state, setState] = React.useState({ loading: true })
       const [busy, setBusy] = React.useState(false)
@@ -316,7 +710,7 @@ window.__ModuleLoader__.load({
           setError('')
         } else {
           setError(result.body?.error ?? `HTTP ${result.status}`)
-          setState((prev) => ({ ...prev, loading: false }))
+          setState({ loading: false, unavailable: true })
         }
       }, [])
 
@@ -379,9 +773,11 @@ window.__ModuleLoader__.load({
           : running
             ? '已在运行'
             : '启动 STRATA 引擎'
-      const canStart = !busy && !starting && !managedAlive
+      const canStart = state.manageEngine && !running && !busy && !starting && !managedAlive
       const canStop = !busy && (managedAlive || starting)
 
+      if (state.unavailable) return h('div', { className: 'sl-error' }, `无法获取推理端点状态：${error}`)
+      if (!state.manageEngine && !managedAlive) return null
       return h(
         'div',
         { className: 'sl-card' },
@@ -899,9 +1295,10 @@ window.__ModuleLoader__.load({
         'div',
         { className: 'sl-page' },
         statusBanner,
-        h(EnvCheckPanel, { form, onModelsChanged }),
-        h(LlamaPanel, { form }),
+        h(ManagerPanel),
         h(StatusCard),
+        h('details',{className:'sm-details'},h('summary',null,'模型存储与引擎管理'),h(EnvCheckPanel, { form, onModelsChanged, managed: value.manageEngine === true })),
+        h('details',{className:'sm-details'},h('summary',null,'DSH 接入与高级设置'),h('div',{className:'sl-page'},
 
         h(
           Section,
@@ -927,7 +1324,7 @@ window.__ModuleLoader__.load({
             desc: '插件可以自己拉起 STRATA 进程。端口上已有服务时会拒绝重复启动，也不会去杀不是你托管的那一个。',
             count: 9,
           },
-          switchRow('manageEngine', '允许托管引擎', '关掉后本插件只做纯客户端。'),
+          switchRow('manageEngine', '允许托管引擎', '使用上方本地模型管理时请保持关闭。开启后改用下方的托管引擎档案。'),
           switchRow('autoStart', '加载时自动启动', '探测不到端点就自己拉起来（冷启动要占内存与显存）。'),
           textRow('strataRoot', '安装根目录', '含 _control* 控制端目录与 configs 的那个目录。', 'wide'),
           textRow('configFile', '配置文件', '留空表示在 <安装根>/configs 下自动挑一个。', 'wide'),
@@ -961,6 +1358,8 @@ window.__ModuleLoader__.load({
         ),
 
         h(ModelParamSections, { modelsVersion }),
+        h(LlamaPanel, { form }),
+        )),
       )
     }
 
@@ -1155,7 +1554,7 @@ window.__ModuleLoader__.load({
           className: 'sl-select',
           value: active?.id ?? '',
           disabled: loading,
-          'aria-label': '选择当前模型',
+          'aria-label': '选择托管引擎档案',
           onChange: (event) => void changeActive(event.target.value),
         },
         profiles.map((profile) => h(
@@ -1172,8 +1571,8 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'sl-card' },
-          h('div', { className: 'sl-title' }, '当前模型'),
-          h('div', { className: 'sl-desc' }, '选择要配置和运行的模型。下面标着「当前模型」的两栏只编辑这一个模型的参数，与其它模型互不影响。'),
+          h('div', { className: 'sl-title' }, '托管引擎档案'),
+          h('div', { className: 'sl-desc' }, '这里选择要编辑的档案，不代表运行状态。加载或切换请用页面顶部的「本地模型」。'),
           h(
             Row,
             {
@@ -1225,7 +1624,7 @@ window.__ModuleLoader__.load({
      * 指定安装根 → 自动扫描必需文件 → 缺项时给出官方引擎包供选择并下载。
      * 只做本地扫描与官方下载，不启动引擎、不加载模型。
      */
-    function EnvCheckPanel({ form, onModelsChanged }) {
+    function EnvCheckPanel({ form, onModelsChanged, managed }) {
       const [root, setRoot] = React.useState('')
       const [modelDir, setModelDir] = React.useState('')
       const [infoLoaded, setInfoLoaded] = React.useState(false)
@@ -1491,7 +1890,7 @@ window.__ModuleLoader__.load({
         if (selected) totalDownload += selected.size ?? 0
       }
 
-      const missingItems = (scan?.items ?? []).filter((item) => !item.ok)
+      const missingItems = (scan?.items ?? []).filter(item => !item.ok && (item.required || item.key !== 'configs' || managed))
       const scanCard =
         scan === null
           ? null
@@ -1551,7 +1950,7 @@ window.__ModuleLoader__.load({
                 ),
                   )
                 : null,
-              scan.ok && scan.configCount === 0
+              managed && scan.ok && scan.configCount === 0
                 ? h(
                     'div',
                     { className: 'sl-banner' },
@@ -1760,7 +2159,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'sl-hint' },
-          '修改路径后约 0.7 秒自动扫描；可用模型会自动接入，并出现在下方「当前模型」栏中，可分别配置参数。',
+          '修改路径后约 0.7 秒自动扫描；可用模型会出现在下方「托管引擎档案」栏中，可分别配置参数。',
         ),
         modelScanning ? h('div', { className: 'sl-banner' }, '正在扫描模型…') : null,
         modelError === '' ? null : h('div', { className: 'sl-banner sl-banner-error' }, modelError),
@@ -1862,7 +2261,7 @@ window.__ModuleLoader__.load({
             className: 'sl-input sl-env-input',
             type: 'text',
             value: root,
-            placeholder: '例如 D:\\AI\\strata（已存在的文件夹，可以是空文件夹）',
+            placeholder: '例如 D:\\Strata（已存在的文件夹，可以是空文件夹）',
             'aria-label': 'STRATA 引擎文件夹位置',
             disabled: running,
             onChange: (event) => setRoot(event.target.value),
@@ -1909,20 +2308,13 @@ window.__ModuleLoader__.load({
         const form = forms.get(NAMESPACE)
         if (form === undefined) return () => {}
 
-        const off = forms.whileServed([NAMESPACE], () => {
-          const offSettings = ctx.slots.inject('settings.section', () =>
-            ctx.slots.register(
-              { name: 'settings.section', id: NAMESPACE, order: 41, label: '本机 STRATA' },
-              () => h(SettingsPage, { form }),
-            ),
-          )
-          return () => {
-            if (typeof offSettings === 'function') offSettings()
-          }
-        })
-        return () => {
-          if (typeof off === 'function') off()
-        }
+        // This plugin owns the page. The settings mirror can arrive later.
+        return ctx.slots.inject('settings.section', () =>
+          ctx.slots.register(
+            { name: 'settings.section', id: NAMESPACE, order: 41, label: '本机 STRATA' },
+            () => h(SettingsPage, { form }),
+          ),
+        )
       }, 'dsh-strata-local: settings pages')
     }
 

@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "本机 STRATA 引擎",
-    "description": "在 DSH 里直接启动 / 停止本机 STRATA(Qwen4) 推理引擎，并把它暴露成一个标准 LLM provider：模型出现在选择器里，对话与工具调用都走 DSH 自己的协议，参数在设置页里改。",
+    "title": "本机 STRATA · 模型管理器",
+    "description": "在设置 → 本机 STRATA 动态查看本地模型，加载、切换或卸载。桌面端限制外部控制时，完全退出 Strata 后可使用独立模式。",
     "detail": "docs/DETAIL.md"
   }
 }

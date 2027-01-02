@@ -45,6 +45,7 @@ const nodeRequire = createRequire(import.meta.url)
 
 export const name = 'dsh-strata-local'
 export const inject = ['llm']
+import nativeControl from './lib/manager.cjs'
 
 /**
  * 插件主体。Loader 先用 `Config` 校验 entry config（补齐默认值），再把结果
@@ -64,14 +65,50 @@ export async function apply(ctx, entryConfig) {
   const engine = new EngineHost(() => engineConfigForCurrent(), logger)
   const llama = new LlamaHost(() => config, logger)
 
-  /** 端点上的模型列表（缓存 3s：listModels 会被选择器频繁调用）。 */
-  let modelsCache = { at: 0, ids: undefined }
+  // 复用任务控制器，不缓存模型目录或运行状态。
+  let native, nativeKey
+  function controller() {
+    const key = JSON.stringify([config.strataRoot, config.port])
+    if (key !== nativeKey) {
+      native = nativeControl.createManager(config.strataRoot, { port: config.port })
+      nativeKey = key
+    }
+    return native
+  }
+  const blockedReason = () => {
+    if (config.manageEngine || engine.status().alive) return '当前使用插件托管引擎，请先停止托管并关闭引擎管理，再操作本地模型。'
+    if (![`http://127.0.0.1:${config.port}`, `http://localhost:${config.port}`].includes(config.baseUrl.replace(/\/$/, ''))) return '请将推理端点设为本机地址，并与 STRATA 端口保持一致。'
+  }
+  const manager = {
+    async list() {
+      const state = await controller().list()
+      const reason = blockedReason()
+      return reason ? { ...state, message: reason, models: state.models.map(m => ({ ...m, disabled: reason })) } : state
+    },
+    async act(input) {
+      const reason = blockedReason()
+      if (reason) throw new Error(reason)
+      const { action, id, expected } = input ?? {}
+      if (!['load','unload','switch'].includes(action) || ![id, expected].every(v => typeof v === 'string' && v.length > 0)) throw new Error('操作参数不完整，请刷新列表。')
+      return controller().act({ action, id, expected })
+    },
+  }
+  // 同一端点只保留正在进行的探测。列表、选择器和请求准备不重复打开连接。
+  const lifetime = new AbortController()
+  const probes = new Map()
+  const probe = (url) => {
+    if (!probes.has(url)) {
+      probes.set(url, probeModels(url, 2500, lifetime.signal).finally(() => probes.delete(url)))
+    }
+    return probes.get(url)
+  }
+  let catalog
+  const catalogKey = (base, ids) => JSON.stringify([base.baseUrl, ids ?? []])
   const models = async () => {
-    // 已注册的模型档案优先：即使引擎没启动，模型选择器里也要能看到它们。
+    // 只有旧托管模式能根据档案自动拉起模型；原生模式只公布实际服务的 ID。
     let ids
     try {
-      const registry = loadRegistry(config)
-      const profileIds = registry.profiles
+      const profileIds = (config.manageEngine ? loadRegistry(config).profiles : [])
         .filter((profile) => profile.available !== false)
         .map((profile) => profile.id)
       if (profileIds.length > 0) ids = profileIds
@@ -79,11 +116,10 @@ export async function apply(ctx, entryConfig) {
       /* registry 读失败时退回端点探测 */
     }
     if (ids === undefined) {
-      const now = Date.now()
-      if (modelsCache.ids !== undefined && now - modelsCache.at < 3000) ids = modelsCache.ids
-      else {
-        ids = await probeModels(config.baseUrl)
-        modelsCache = { at: now, ids }
+      const current = config
+      ids = await probe(current.baseUrl)
+      if (current === config && !current.manageEngine && current.enabled) {
+        catalog ??= catalogKey(current, ids)
       }
     }
     // llama-server 模型是额外选项：与 STRATA 引擎的模型并存，不替换引擎。
@@ -104,6 +140,12 @@ export async function apply(ctx, entryConfig) {
    */
   const prepareRequest = async (requestedModel, signal) => {
     const base = config
+    // 标题专用动态别名：只用当前端点，不加载或切换模型。
+    if (requestedModel === 'strata-current') {
+      const model = (await probe(base.baseUrl))?.[0]
+      if (!model) return { error: { message: 'STRATA 当前没有运行中的模型', code: 'STRATA_MODEL_NOT_RUNNING' } }
+      return { config: { ...base, disableThinking: true }, model }
+    }
     // 只有用户明确选择了 llama-server 的模型别名时才走 llama-server。
     if (
       base.llamaEnabled === true &&
@@ -133,6 +175,14 @@ export async function apply(ctx, entryConfig) {
         model: llamaModelAlias(base),
       }
     }
+    if (!base.manageEngine) {
+      const live = await probe(base.baseUrl)
+      const model = requestedModel || base.modelId || live?.[0]
+      if (!model || !live?.includes(model)) return { error: {
+        message: '所选模型尚未运行或已经切换，请在设置 → 本机 STRATA 加载模型后重新选择。', code: 'STRATA_MODEL_NOT_RUNNING',
+      } }
+      return { config: base, model }
+    }
     let registry
     try {
       registry = loadRegistry(base)
@@ -146,7 +196,8 @@ export async function apply(ctx, entryConfig) {
           ? requestedModel
           : base.modelId !== ''
             ? base.modelId
-            : 'qwen4-35b-a3b-ud-q4_k_m'
+            : (await probeModels(base.baseUrl))?.[0]
+      if (!model) return { error: { message: '请先加载本机模型。', code: 'STRATA_MODEL_NOT_RUNNING' } }
       return { config: base, model }
     }
     if (registry.activeId !== profile.id) {
@@ -259,6 +310,38 @@ export async function apply(ctx, entryConfig) {
   }
   register()
 
+  // 首次读列表建立基线。加载插件时不能立即 replace 刚注册的路由：
+  // replace 会广播 llm/adapters-updated，使宿主重新解析所有模型。
+  ctx.effect(() => {
+    let timer, misses = 0
+    const schedule = () => {
+      timer = setTimeout(poll, 5000)
+      timer.unref?.()
+    }
+    const poll = async () => {
+      const current = config
+      try {
+        if (!current.enabled || current.manageEngine || catalog === undefined) return
+        const ids = await probe(current.baseUrl)
+        if (lifetime.signal.aborted || current !== config) return
+        // 一次超时不等于引擎退出，避免本机推理繁忙时反复撤销再发布模型。
+        misses = ids === undefined ? misses + 1 : 0
+        if (misses === 1) return
+        const next = catalogKey(current, ids)
+        if (next !== catalog) {
+          registration.replace(routes())
+          catalog = next
+        }
+      } catch (error) {
+        if (!lifetime.signal.aborted) console.warn('[strata] catalog refresh failed', error?.message)
+      } finally {
+        if (!lifetime.signal.aborted) schedule()
+      }
+    }
+    schedule()
+    return () => { clearTimeout(timer); lifetime.abort() }
+  })
+
   /** providerId 变了要整条重新注册（route key 是不可变的）。 */
   const reregister = () => {
     try {
@@ -267,7 +350,6 @@ export async function apply(ctx, entryConfig) {
       /* 已释放 */
     }
     registration = undefined
-    modelsCache = { at: 0, ids: undefined }
     register()
   }
 
@@ -276,7 +358,6 @@ export async function apply(ctx, entryConfig) {
   let lastEnabled = config.enabled
   ctx.on('loader/volatile-update', () => {
     config = resolveConfig(entryConfig, dataDir)
-    modelsCache = { at: 0, ids: undefined }
     if (config.providerId !== lastProviderId) {
       lastProviderId = config.providerId
       reregister()
@@ -289,7 +370,7 @@ export async function apply(ctx, entryConfig) {
   })
 
   // ── 工具 ────────────────────────────────────────────────────────────────
-  ctx.inject(['tools'], (toolsCtx) => mountTools(toolsCtx, { getConfig: () => config, engine, health, install }))
+  ctx.inject(['tools'], (toolsCtx) => mountTools(toolsCtx, { getConfig: () => config, engine, health, install, manager }))
 
   // ── HTTP 路由（设置页用它启停引擎、拉状态）──────────────────────────────
   //
@@ -310,9 +391,9 @@ export async function apply(ctx, entryConfig) {
         logger.warn('webServer 子 fiber 里仍取不到服务，设置页的启停按钮与状态卡不会工作')
         return () => {}
       }
-      const dispose = mountRoutes(webServer, { getConfig: () => config, engine, llama, health, install })
+      const dispose = mountRoutes(webServer, { getConfig: () => config, engine, llama, health, install, manager })
       logger.info(
-        `已挂载 17 条设置页路由（/strata-local/status|start|stop|env/info|env/scan|env/options|env/download|env/download/status|models|models/scan|models/active|models/params|llama/info|llama/scan|llama/status|llama/start|llama/stop）`,
+        '已挂载本机 STRATA 设置及模型管理路由',
       )
       return () => {
         try {
